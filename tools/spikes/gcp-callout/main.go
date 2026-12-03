@@ -175,6 +175,7 @@ func selfSigned() (tls.Certificate, error) {
 
 func main() {
 	addr := flag.String("listen", ":8443", "TLS listen address: gRPC (ext_proc) and a plain 200 for health checks")
+	health := flag.String("health", ":9090", "plain HTTP listen address that answers 200")
 	flag.Parse()
 
 	g := grpc.NewServer()
@@ -198,6 +199,15 @@ func main() {
 			_, _ = w.Write([]byte("ok\n"))
 		}),
 	}
+	// A plain HTTP port, standing in for the filter's metrics listener: can a
+	// HealthCheckPolicy point the load balancer's health check here instead?
+	go func() {
+		plain := &http.Server{Addr: *health, ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			log.Info("plain http", "proto", r.Proto, "path", r.URL.Path, "ua", r.UserAgent(), "from", r.RemoteAddr)
+			_, _ = w.Write([]byte("ok\n"))
+		})}
+		log.Error("plain listener", "err", plain.ListenAndServe().Error())
+	}()
 	log.Info("listening", "addr", *addr)
 	if err := srv.ListenAndServeTLS("", ""); err != nil {
 		log.Error("exit", "err", err.Error())

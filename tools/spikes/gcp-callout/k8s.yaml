@@ -58,6 +58,21 @@ spec:
   selector: { app: gcp-callout }
   ports: [{ port: 443, targetPort: 8443, appProtocol: HTTP2 }]
 ---
+# Point the load balancer's health check at the plain HTTP port, not the TLS gRPC port.
+# Without this it probes GET / over HTTP/2 and TLS on the serving port.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata: { name: gcp-callout, namespace: spike }
+spec:
+  targetRef: { group: "", kind: Service, name: gcp-callout }
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        portSpecification: USE_FIXED_PORT
+        port: 9090
+        requestPath: /healthz
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: spike, namespace: spike }

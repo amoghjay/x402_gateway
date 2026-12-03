@@ -221,8 +221,11 @@ server, not the filter: no payment was made. Requests were sent from a laptop wi
   startup. It did not validate it.
 - **Health check.** With `appProtocol: HTTP2` the load balancer probes `GET /` over
   HTTP/2 and TLS on the serving port (`GoogleHC/1.0`). The filter answers gRPC health
-  only, so it needs a plain HTTP 200 on that port, or a `HealthCheckPolicy` pointing
-  elsewhere (not tried).
+  only. A `HealthCheckPolicy` on the callout's Service (`type: HTTP`, a fixed port, a
+  path) moved the probes to a plain HTTP port: about 45 s after it was applied they
+  arrived there as HTTP/1.1, the backend stayed healthy, and callouts kept working. So
+  the filter can answer the health check on its metrics port, with its gRPC port
+  unchanged.
 - **Rollout.** The extension was created about 3.5 minutes after the manifests were
   applied and began to be called about 2.5 minutes after that. Until then requests passed
   through uncalled. In the first seconds after it began, 3 of 8 requests got a 500 from
