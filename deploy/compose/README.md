@@ -122,6 +122,24 @@ metrics. `metadata` has neither concern: the proxy sets it, not the client.
 Check a host-keyed table with `x402-filter validate -route-from host <dir>`: a key with a
 capital letter or a port can never match, and is reported.
 
+## TLS between the proxy and the filter
+
+The filter serves plaintext gRPC by default, which suits a proxy on the same Compose
+network or in the same cluster. Where the proxy requires TLS on that hop (a Google Cloud
+load balancer does), give the filter a certificate:
+
+```
+x402-filter -tls-cert=/etc/x402/tls/tls.crt -tls-key=/etc/x402/tls/tls.key ...
+```
+
+Set both flags or neither. The pair is read once at startup, so a renewed certificate
+needs a restart, and the filter does not ask the proxy for a certificate of its own.
+
+Readiness is also answered over plain HTTP, at `/healthz` on the metrics port (200 when
+the price table is loaded and Redis answers, 503 otherwise). Use it for a load balancer's
+health check, and for the pod's probes when TLS is on: a kubelet's gRPC probe is plaintext
+by default.
+
 ## Limits of this setup
 
 - One filter replica, since its metrics port is published on the host. Replicas share
