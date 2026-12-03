@@ -1,0 +1,78 @@
+# One load test run. It builds x402-load from the public repo at REF (no image to
+# publish), then runs the phases in PHASES against the Gateway's in-cluster Service, so
+# the internet is not part of what is measured. Every line of its log is JSON; save it
+# and run `x402-load check` on it from your machine (README.md).
+#
+# backoffLimit 0: a paying Job is never rerun on its own. Delete it before applying again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: x402-load
+  namespace: x402-load
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400 # keep the log a day
+  template:
+    spec:
+      restartPolicy: Never
+      # On the spot workload pool, off the system node where Envoy and the filter run,
+      # so the load generator does not take their CPU.
+      nodeSelector:
+        pool: workload
+      tolerations:
+        - key: pool
+          operator: Equal
+          value: workload
+          effect: NoSchedule
+      containers:
+        - name: load
+          image: golang:1.27
+          env:
+            - name: REF
+              value: main
+            # The Gateway's Service: kubectl -n envoy-gateway-system get svc
+            #   -l gateway.envoyproxy.io/owning-gateway-name=x402
+            - name: GATEWAY
+              value: http://envoy-gateway-x402-279542a1.envoy-gateway-system.svc.cluster.local
+            - name: HOST
+              value: x402-22ade072.nip.io
+            - name: PHASES
+              value: "plain unpaid paid"
+            # plain = /anything/free (no filter on it: the Envoy-only baseline);
+            # unpaid = 402s from the filter, no dependency called.
+            - name: FILTER_STEPS
+              value: "10,25,50,100,200"
+            - name: FILTER_STEP
+              value: 30s
+            # Paid: capped at 20/s until the facilitator team agrees to more (L25).
+            - name: PAID_STEPS
+              value: "1,2,5,10,20"
+            - name: PAID_STEP
+              value: 60s
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              git clone -q --depth 1 --branch "$REF" https://github.com/amoghjay/x402_gateway /src
+              cd /src && CGO_ENABLED=0 go build -o /x402-load ./cmd/x402-load
+              common="-host $HOST -metrics x402-filter-metrics.x402-system.svc.cluster.local:9090"
+              for phase in $PHASES; do
+                case $phase in
+                  plain)  /x402-load ramp -class plain  -url "$GATEWAY/anything/free" -steps "$FILTER_STEPS" -step "$FILTER_STEP" $common ;;
+                  unpaid) /x402-load ramp -class unpaid -url "$GATEWAY/anything/load" -steps "$FILTER_STEPS" -step "$FILTER_STEP" $common ;;
+                  paid)   /x402-load ramp -class paid   -url "$GATEWAY/anything/load" -steps "$PAID_STEPS" -step "$PAID_STEP" -keys /keys $common ;;
+                esac
+              done
+          volumeMounts:
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: keys
+          secret:
+            secretName: x402-load-keys
+            defaultMode: 0400
