@@ -1,0 +1,40 @@
+# The price table keyed by the request's host instead of an Envoy route name:
+#
+#   docker compose -f compose.yaml -f compose.host.yaml up --build
+#
+# The filter reads the route from the host (-route-from=host): what it does behind a proxy
+# that sends no route name, such as a Google Cloud load balancer. Envoy routes by host as
+# well (envoy.host.yaml), which is what makes that safe. Try it with:
+#
+#   curl -i -H 'Host: paid.localhost' http://localhost:8080/anything
+services:
+  envoy:
+    volumes: ["./envoy.host.yaml:/etc/x402/envoy.yaml:ro"]
+
+  filter:
+    command:
+      - -prices-dir=/etc/x402/prices
+      - -route-from=host # keys are hosts: lower case, no port; unlisted hosts are refused
+      - -redis=redis:6379
+      - -networks=testnet
+
+configs:
+  prices:
+    content: |
+      {
+        "schemaVersion": 1,
+        "routes": {
+          "paid.localhost": {
+            "network": "eip155:72344",
+            "price": "1000",
+            "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+            "payTo": "${PAY_TO:?set PAY_TO in .env to the wallet that receives payments}",
+            "assetTransferMethod": "eip3009",
+            "maxTimeoutSeconds": 300,
+            "failureMode": "Closed",
+            "captureMode": "Sync",
+            "description": "One echo from httpbin",
+            "mimeType": "application/json"
+          }
+        }
+      }

@@ -56,14 +56,9 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
 
-// Where Envoy puts the attributes the policy asks for: a flat Struct under the ext_proc
-// filter's name, one field per attribute, keyed by the attribute's full name. An
-// attribute Envoy cannot evaluate is left out, not sent empty (Envoy 1.39,
-// ext_proc/matching_utils.cc), so absence has to be handled.
-const (
-	attributesKey = "envoy.filters.http.ext_proc"
-	routeNameAttr = "xds.route_name"
-)
+// attributesKey is the namespace Envoy puts request attributes under: the ext_proc
+// filter's name (see attribute, in route.go).
+const attributesKey = "envoy.filters.http.ext_proc"
 
 // Headers the filter sets for the backend on a paid request. Any client-sent copy is
 // overwritten, so a backend can trust them: only the filter writes them.
@@ -113,7 +108,7 @@ const (
 	Unpriced                 Decision = "unpriced"                   // continue: the route has no price (a policy being removed)
 	UnpricedRefused          Decision = "unpriced_refused"           // 503: the route has no price and this filter refuses unpriced routes (standalone)
 	PolicyInvalid            Decision = "policy_invalid"             // 503: the route's policy or price entry is invalid; refused, never served free
-	NoRouteAttribute         Decision = "no_route_attribute"         // 500: the policy does not send xds.route_name
+	NoRouteAttribute         Decision = "no_route_attribute"         // 500: the host did not say which route this is (no xds.route_name, metadata field or host)
 	TableNotLoaded           Decision = "table_not_loaded"           // 503: no price table yet
 	PaywallError             Decision = "paywall_error"              // 500: the 402 could not be built
 )
@@ -203,6 +198,7 @@ type Server struct {
 	counters       *counter.Store   // platform routes' limits; nil reads every counter as failed
 	now            func() time.Time // the policy's clock: counter windows; tests set it
 	keys           pricing.KeyStyle // how Envoy's route names map to table keys
+	routeFrom      RouteSource      // where the route is read from; Envoy's xds.route_name by default
 	refuseUnpriced bool             // a route missing from the table gets a 503, not a free pass
 }
 
@@ -226,6 +222,12 @@ func (s *Server) WithRouteKeys(k pricing.KeyStyle) *Server {
 // filter, and the free pass covers a PaymentPolicy being deleted.
 func (s *Server) RefuseUnpriced(refuse bool) *Server {
 	s.refuseUnpriced = refuse
+	return s
+}
+
+// WithRouteSource sets where a request's route is read from (see RouteSource).
+func (s *Server) WithRouteSource(r RouteSource) *Server {
+	s.routeFrom = r
 	return s
 }
 
@@ -330,7 +332,7 @@ func (s *Server) handle(ctx context.Context, req *extprocv3.ProcessingRequest, s
 }
 
 func (s *Server) requestHeaders(ctx context.Context, req *extprocv3.ProcessingRequest, h map[string]string, st *request) *extprocv3.ProcessingResponse {
-	route := req.GetAttributes()[attributesKey].GetFields()[routeNameAttr].GetStringValue()
+	route := s.routeOf(req, h)
 	log := s.log.With("method", h[":method"], "authority", h[":authority"], "path", h[":path"], "route", route)
 	st.log = log
 	if log.Enabled(context.Background(), slog.LevelDebug) {
@@ -341,11 +343,7 @@ func (s *Server) requestHeaders(ctx context.Context, req *extprocv3.ProcessingRe
 	// Envoy's failOpen stays false, so these answers reach the client as they are.
 	key, ok := s.keys.Key(route)
 	if !ok {
-		hint := "check the EnvoyExtensionPolicy's processingMode.request.attributes"
-		if s.keys == pricing.KeysName {
-			hint = `check that envoy.yaml names the route and lists "xds.route_name" in the ext_proc filter's request_attributes`
-		}
-		log.Error("no usable xds.route_name; "+hint, "decision", NoRouteAttribute)
+		log.Error("route not identified; "+s.routeFrom.hint(), "routeFrom", s.routeFrom.String(), "decision", NoRouteAttribute)
 		return plain(http.StatusInternalServerError, "x402 filter: route not identified\n", NoRouteAttribute)
 	}
 	log = log.With("routeKey", key)
@@ -366,6 +364,11 @@ func (s *Server) requestHeaders(ctx context.Context, req *extprocv3.ProcessingRe
 	}
 	entry, ok := table.Lookup(key)
 	if !ok && s.refuseUnpriced {
+		if s.routeFrom == RouteFromHost {
+			// The client chose this key. It stays in the log, but not as a metric label,
+			// or every made-up host would add a series.
+			st.route = ""
+		}
 		log.Error("route is not in the price table; refused", "decision", UnpricedRefused)
 		return plain(http.StatusServiceUnavailable, "x402 filter: route not priced\n", UnpricedRefused)
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 )
 
-// validate is `x402-filter validate [-networks …] [-route-keys …] <dir | prices.json>`:
+// validate is `x402-filter validate [-networks …] [-route-keys …] [-route-from …] <dir | prices.json>`:
 // it reads a table the way the filter would, through the same code, and prints what each
 // route would do. Nothing is started and nothing is called. It returns the exit code: 0
 // when every route loads, 1 when the table is unreadable, a route is blocked, or a Radius
@@ -23,8 +23,9 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	networks := fs.String("networks", "testnet", "comma-separated networks routes may charge on, as the filter's -networks")
 	routeKeys := fs.String("route-keys", "name", "httproute (Envoy Gateway's names) or name (the route name itself), as the filter's -route-keys")
+	routeFrom := fs.String("route-from", "xds", "xds, metadata or host, as the filter's -route-from; host checks that every key is a host the filter can match")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "usage: x402-filter validate [-networks testnet] [-route-keys name] <dir | prices.json>")
+		_, _ = fmt.Fprintln(stderr, "usage: x402-filter validate [-networks testnet] [-route-keys name] [-route-from xds] <dir | prices.json>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -39,7 +40,8 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
-	keys, err := pricing.ParseKeyStyle(*routeKeys)
+	// The filter's own flag rules, so a table that validates here loads there.
+	keys, _, _, err := config{pricesDir: fs.Arg(0), routeKeys: *routeKeys, routeFrom: *routeFrom}.resolve()
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2

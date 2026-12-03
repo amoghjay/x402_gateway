@@ -91,6 +91,37 @@ filter reads, keeping the last good policy if the Platform is unreachable. The p
 governs the route `platform`; its rules match paths inside it. Before the first policy
 arrives the route answers `503 policy_unavailable`.
 
+## Behind a proxy that sends no route name
+
+Envoy tells the filter which route matched. Other proxies and load balancers that call
+the same kind of filter do not, so the filter can read the route from elsewhere, chosen
+with `-route-from`:
+
+| `-route-from` | The table is keyed by | Use it when |
+|---|---|---|
+| `xds` (default) | Envoy's route name | the proxy is Envoy |
+| `metadata` | the string field `route` the proxy attaches to its calls to the filter (ext_proc `metadata_context`) | the proxy can attach metadata per route or per extension |
+| `host` | the request's host: lower case, no port | the proxy routes by host |
+
+`compose.host.yaml` runs this stack keyed by host, with [`envoy.host.yaml`](envoy.host.yaml):
+
+```bash
+docker compose -f compose.yaml -f compose.host.yaml up --build
+curl -i -H 'Host: paid.localhost' localhost:8080/anything   # 402
+./smoke.host.sh
+```
+
+**The client sets the host, so key on it only where the proxy routes by host too.** In
+`envoy.host.yaml` each virtual host lists its own domains and there is no catch-all, so a
+request can only reach the API under a host that has a route. If the proxy routed by path
+alone, a buyer could name a cheaper host and still reach a dearer route. For the same
+reason `-route-from=host` always refuses a host the table does not list (it will not start
+with `-unpriced=serve`), and such hosts are counted under `route="unknown"` in the
+metrics. `metadata` has neither concern: the proxy sets it, not the client.
+
+Check a host-keyed table with `x402-filter validate -route-from host <dir>`: a key with a
+capital letter or a port can never match, and is reported.
+
 ## Limits of this setup
 
 - One filter replica, since its metrics port is published on the host. Replicas share

@@ -36,10 +36,6 @@ const (
 	// payment_accepted, settled, ...), as on a priced route.
 )
 
-// sourceAddressAttr is the downstream peer's address ("ip:port"), which client_ip:
-// remote_addr means. The controller asks Envoy for it on platform routes.
-const sourceAddressAttr = "source.address"
-
 // countTimeout bounds the counter round trip. The request-path Redis client gives up on a
 // read after 50 ms; this is the whole budget, retry included.
 const countTimeout = 150 * time.Millisecond
@@ -62,7 +58,9 @@ func (s *Server) platformRequest(ctx context.Context, req *extprocv3.ProcessingR
 		return s.respondRule(st, d, 0)
 	}
 
-	remote := policy.ParseIP(req.GetAttributes()[attributesKey].GetFields()[sourceAddressAttr].GetStringValue())
+	// The downstream peer's address is what client_ip: remote_addr means. The controller
+	// asks Envoy for it on platform routes.
+	remote := policy.ParseIP(remoteAddr(req))
 	r := policy.Request{
 		Method: h[":method"],
 		Path:   h[":path"],

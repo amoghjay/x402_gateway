@@ -18,6 +18,8 @@
 // a route missing from the table is refused with a 503 (-unpriced=refuse), since one
 // filter then sits in front of every route and a typo must not serve free.
 // `x402-filter validate <dir | prices.json>` checks a table without starting anything.
+// Behind a host that sends no route name, -route-from reads the route from metadata the
+// host attaches, or from the request's host (see extproc.RouteSource).
 //
 // Prometheus metrics are served on a separate HTTP port, -metrics-addr (:9090), so a
 // scrape never shares a connection with Envoy's streams.
@@ -66,6 +68,7 @@ const readinessService = "readiness"
 type config struct {
 	listen, namespace, configMap, networks string
 	pricesDir, routeKeys, unpriced         string // pricesDir "" = the ConfigMap
+	routeFrom                              string // "" = xds
 	pricesPoll                             time.Duration
 	metricsAddr                            string // "" = no metrics listener
 	drain, delay                           time.Duration
@@ -90,6 +93,7 @@ func main() {
 	flag.StringVar(&c.pricesDir, "prices-dir", "", "standalone: read the price table from this directory (prices.json, and agents.json and policy-<project>.json for Radius Platform routes) instead of a ConfigMap; no Kubernetes is used")
 	flag.DurationVar(&c.pricesPoll, "prices-poll", pricing.DefaultDirPoll, "standalone: how often -prices-dir is read; SIGHUP reads it at once")
 	flag.StringVar(&c.routeKeys, "route-keys", "", "how Envoy route names map to table keys: httproute (Envoy Gateway's names) or name (the route name itself); default httproute with the ConfigMap, name with -prices-dir")
+	flag.StringVar(&c.routeFrom, "route-from", "xds", "where a request's route is read from: xds (Envoy's xds.route_name attribute), metadata (the string field \"route\" in the ext_proc metadata_context, set by the proxy), or host (the request's host, lower-cased, without the port; only where the proxy routes by host too, since the client sets it). metadata and host need -prices-dir; host refuses unpriced routes")
 	flag.StringVar(&c.unpriced, "unpriced", "", "a route missing from the table: serve (free) or refuse (503); default serve with the ConfigMap, refuse with -prices-dir")
 	flag.StringVar(&c.networks, "networks", "testnet", "comma-separated networks routes may charge on (testnet, mainnet)")
 	flag.StringVar(&c.redis, "redis", "", "Redis address for the replay guard, in-flight sums, balance cache and settle stream; empty = payments off, every priced request gets the 402")
@@ -129,7 +133,7 @@ func run(log *slog.Logger, c config) error {
 	if err != nil {
 		return err
 	}
-	keys, refuseUnpriced, err := c.resolve()
+	keys, routeFrom, refuseUnpriced, err := c.resolve()
 	if err != nil {
 		return err
 	}
@@ -167,7 +171,7 @@ func run(log *slog.Logger, c config) error {
 		return err
 	}
 
-	server := extproc.NewServer(log, c.delay, prices).WithRouteKeys(keys).RefuseUnpriced(refuseUnpriced)
+	server := extproc.NewServer(log, c.delay, prices).WithRouteKeys(keys).WithRouteSource(routeFrom).RefuseUnpriced(refuseUnpriced)
 	var redisClient *redis.Client
 	if c.redis != "" {
 		redisClient = rdb.RequestPath(c.redis)
@@ -220,7 +224,7 @@ func run(log *slog.Logger, c config) error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(lis) }()
-	log.Info("listening", "addr", lis.Addr().String(), "prices", source, "routeKeys", keys.String(), "refuseUnpriced", refuseUnpriced, "networks", c.networks,
+	log.Info("listening", "addr", lis.Addr().String(), "prices", source, "routeFrom", routeFrom.String(), "routeKeys", keys.String(), "refuseUnpriced", refuseUnpriced, "networks", c.networks,
 		"redis", c.redis, "deadline", c.deadline.String(), "facilitatorVerify", c.facilitatorVerify)
 	if c.delay > 0 {
 		log.Warn("drill mode: every request is held before it is answered", "delay", c.delay.String())
@@ -261,11 +265,23 @@ func parseNetworks(v string) ([]radius.Profile, error) {
 
 // resolve fills in the defaults that depend on the mode: standalone (-prices-dir) keys
 // tables by route name and refuses unpriced routes; the ConfigMap mode keys by HTTPRoute,
-// serves them, and needs a namespace.
-func (c config) resolve() (pricing.KeyStyle, bool, error) {
+// serves them, and needs a namespace. A route read from metadata or the host is standalone
+// only (the controller's table is keyed by HTTPRoute) and fixes the key style.
+func (c config) resolve() (pricing.KeyStyle, extproc.RouteSource, bool, error) {
+	fail := func(format string, a ...any) (pricing.KeyStyle, extproc.RouteSource, bool, error) {
+		return 0, 0, false, fmt.Errorf(format, a...)
+	}
 	standalone := c.pricesDir != ""
 	if !standalone && c.namespace == "" {
-		return 0, false, fmt.Errorf("no namespace for the price table: set -prices-namespace or POD_NAMESPACE, or use -prices-dir")
+		return fail("no namespace for the price table: set -prices-namespace or POD_NAMESPACE, or use -prices-dir")
+	}
+	from := extproc.RouteFromXDS
+	if c.routeFrom != "" {
+		f, err := extproc.ParseRouteSource(c.routeFrom)
+		if err != nil {
+			return fail("-route-from: %w", err)
+		}
+		from = f
 	}
 	keys := pricing.KeysHTTPRoute
 	if standalone {
@@ -274,9 +290,20 @@ func (c config) resolve() (pricing.KeyStyle, bool, error) {
 	if c.routeKeys != "" {
 		k, err := pricing.ParseKeyStyle(c.routeKeys)
 		if err != nil {
-			return 0, false, fmt.Errorf("-route-keys: %w", err)
+			return fail("-route-keys: %w", err)
 		}
 		keys = k
+	}
+	if from != extproc.RouteFromXDS {
+		if !standalone {
+			return fail("-route-from=%s needs -prices-dir: the controller's table is keyed by HTTPRoute, which only Envoy Gateway's route names map to", from)
+		}
+		if keys != pricing.KeysName {
+			return fail("-route-from=%s keys the table by what it reads; -route-keys=%s does not apply", from, c.routeKeys)
+		}
+		if from == extproc.RouteFromHost {
+			keys = pricing.KeysHost
+		}
 	}
 	refuse := standalone
 	switch c.unpriced {
@@ -286,9 +313,14 @@ func (c config) resolve() (pricing.KeyStyle, bool, error) {
 	case "refuse":
 		refuse = true
 	default:
-		return 0, false, fmt.Errorf("-unpriced %q: want serve or refuse", c.unpriced)
+		return fail("-unpriced %q: want serve or refuse", c.unpriced)
 	}
-	return keys, refuse, nil
+	if from == extproc.RouteFromHost && !refuse {
+		// The client sets the host: any spelling the proxy still forwards would be an
+		// unlisted key, and served free.
+		return fail("-route-from=host needs -unpriced=refuse: a host the table does not list must not be served free")
+	}
+	return keys, from, refuse, nil
 }
 
 // watchPrices starts keeping prices in step with the table's source, and names it for the
