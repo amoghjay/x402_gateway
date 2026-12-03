@@ -1,0 +1,167 @@
+# ext_proc hosts: running the filter beyond Envoy
+
+Status: research, 2026-12-02. Route identity (the change below) is next in Phase 2, and a
+Google Cloud load balancer spike runs beside it; their results decide v1.0 claim 8, "It
+runs beyond Envoy" ([ROADMAP](../../ROADMAP.md)). Vendor documentation was read on
+2026-12-02. Anything marked **unconfirmed** was not found in the documentation and has to
+be tested before it is relied on. Nothing on this page has been run yet.
+
+## Summary
+
+The filter is an Envoy external processing (ext_proc) service: a gRPC server implementing
+`envoy.service.ext_proc.v3.ExternalProcessor`. Envoy is the host it runs behind today, but
+the protocol is not Envoy's alone. Google Cloud's Application Load Balancers call ext_proc
+services through Service Extensions, GKE Gateway exposes the same callouts as Kubernetes
+resources, and agentgateway, a proxy not built on Envoy, implements the protocol too.
+
+The filter needs little from a host: the two header phases, an immediate response in
+both, a response held while a payment settles, and failing closed. The one Envoy-only
+dependency is how it finds a route's prices, from Envoy's `xds.route_name`. Replacing that
+with a host-neutral route key is most of the work; the rest is configuration per host and
+one live test on Google Cloud of whether the 402 can be returned at the response phase.
+
+## What the filter needs from a host
+
+Read from the code on 2026-12-02.
+
+| Need | Today, on Envoy | Why |
+|---|---|---|
+| Request-headers and response-headers phases | `processing_mode`: headers sent, `request_body_mode: NONE`, `response_body_mode: NONE` ([envoy.yaml](../../deploy/compose/envoy.yaml)) | The filter never reads a body |
+| An immediate response at request headers | A 402 with the payment options, or a policy's deny | The paywall |
+| An immediate response at response headers | The withheld 402 when a `Sync` settlement fails | Money safety: an unpaid response is never released |
+| A response held while the filter waits | `message_timeout: 10s` on `Sync` routes | The facilitator settles while the host holds the response |
+| Failing closed | `failure_mode_allow: false` | A filter outage must not serve paid routes free |
+| A route identifier | The `xds.route_name` attribute. Without it the filter answers 500 `no_route_attribute` ([server.go](../../internal/extproc/server.go)) | Picks the price table, or the Platform project |
+| The client address, on Platform routes | The `source.address` attribute, `ip:port` ([platform.go](../../internal/extproc/platform.go)) | A policy's `client_ip: remote_addr` |
+| No `mode_override` | Not used | — |
+
+Configuration is host-specific as well: on Kubernetes the controller writes an Envoy
+Gateway `EnvoyExtensionPolicy`, and the Compose setup ships a plain `envoy.yaml`.
+
+## Who can call an ext_proc service
+
+| Host | Calls ext_proc? | Status | Fit for this filter |
+|---|---|---|---|
+| **Google Cloud Application Load Balancers** (Service Extensions callouts) | Yes, the Envoy ext_proc API | Callouts GA 2024-04-02 for most Application Load Balancers (not Classic) | The new reach: the seller runs no proxy, the load balancer calls the filter |
+| **GKE Gateway** (`GCPTrafficExtension`, `GCPRoutingExtension`) | Yes, the same callouts | GA 2026-04-09 in the release notes; the GKE how-to page is still labelled Preview. GKE 1.33 or later | The same mechanism, configured from Kubernetes |
+| **agentgateway** | Yes | Version introduced not stated | The one non-Envoy proxy found that speaks it |
+| Envoy Gateway | Yes, `EnvoyExtensionPolicy` | `v1alpha1` API; docs install v1.10.0 | Today's host |
+| kgateway | Yes, `GatewayExtension` (`type: ExtProc`) and `TrafficPolicy`; HTTPRoute only, not Gateway | Not stated | Envoy underneath; a configuration example |
+| Solo Gloo Gateway, Gloo Edge | Yes | Not stated | Envoy underneath |
+| Consul | Yes, `builtin/ext-proc` extension | Not stated | Envoy underneath |
+| Istio | Only through an `EnvoyFilter` (`HTTP_FILTER`, `INSERT_BEFORE`); no native API found | — | Possible, without a stable API |
+| Cilium | **Unconfirmed**: its Envoy build includes the ext_proc filter; no documentation shows wiring it through `CiliumEnvoyConfig` | — | — |
+| Contour, Emissary-ingress | No native support found | — | — |
+| Traefik | Not natively; a community middleware plugin exists (DataDog `traefik-external-processing`) | Maintenance unknown | — |
+| nginx, HAProxy, Kong, Caddy, Pingora, AWS, Azure, Cloudflare | No evidence found (not searched in depth) | — | Each has its own extension mechanism; out of scope ([ROADMAP, Not planned](../../ROADMAP.md#not-planned)) |
+
+## Google Cloud Application Load Balancers (Service Extensions)
+
+Sources: [callouts overview](https://docs.cloud.google.com/service-extensions/docs/callouts-overview),
+[ExtensionChain reference](https://docs.cloud.google.com/service-extensions/docs/reference/rest/v1/ExtensionChain),
+[attributes](https://docs.cloud.google.com/service-extensions/docs/attributes),
+[quotas](https://docs.cloud.google.com/service-extensions/docs/quotas),
+[release notes](https://docs.cloud.google.com/service-extensions/docs/release-notes).
+
+- **Protocol.** The callout server implements Envoy's ext_proc API; Google's sample server
+  does. No page lists differences from upstream Envoy.
+- **Phases.** `supportedEvents`: request and response headers, bodies and trailers.
+  Trailers only in `FULL_DUPLEX_STREAMED` body mode.
+- **Immediate response.** `immediate_response` is in the `ProcessingResponse` oneof. Which
+  phases accept it, and whether a 402 with a body reaches the client, is **unconfirmed**.
+  At response headers this is the question that decides whether `Sync` can run here.
+- **`mode_override`.** Honoured in `STREAMED` mode only, not in `FULL_DUPLEX_STREAMED`; route
+  extensions can't override. The filter doesn't use it.
+- **Attributes.** Sent only when listed in `forwardAttributes`, at most 16. Request:
+  `request.method`, `request.host`, `request.path`, `request.query`, `request.scheme`,
+  `request.backend_service_name`. Connection: `source.ip`, `source.port`, `destination.ip`,
+  `connection.sni`, client-certificate fields. **No `xds.route_name` and no
+  `source.address`.** The namespace the attributes arrive under is **unconfirmed**.
+- **Metadata.** Fixed per extension, under 1 KiB, sent in `metadata_context` under
+  `com.google.lb_traffic_extension.<name>`. A route key can travel here.
+- **Timeout.** Per message. The REST reference allows 10 to 10,000 ms; the console form in
+  the traffic-extension guide says 10 to 1,000 ms. The two disagree: test a 5 s and a 10 s
+  hold before relying on either.
+- **Failure.** `failOpen` defaults to false. Before response headers are sent, the client
+  gets a 500 (customisable on the load balancer); after, the stream is reset.
+- **Limits.** Response messages over 128 kB close the stream (a 402 body is far smaller).
+  Some header mutations are refused (`:method`, `:authority`, `:scheme`, hop-by-hop,
+  `X-Forwarded-*`). Route rules are not re-evaluated after a traffic extension. A chain
+  holds at most 3 traffic extensions, at most 5 chains per attachment point.
+- **Transport.** The callout backend must use TLS and HTTP/2, with port name `grpc` and an
+  HTTP health check.
+- **Media CDN and Apigee.** Media CDN's edge extensions are Wasm plugins, not ext_proc
+  callouts. Apigee is not mentioned. Both **unconfirmed**.
+
+## GKE Gateway
+
+Source: [Configure GKE Service Extensions](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/configure-gke-service-extensions).
+
+- `GCPTrafficExtension` works on the regional external, regional internal, global external
+  managed and multi-cluster / cross-regional internal Gateway classes. Global-external
+  support for `GCPRoutingExtension` is **unconfirmed** (the English page and its
+  translations disagree).
+- Request body: `FullDuplexStreamed` only. Response body: `Streamed` (default) or
+  `FullDuplexStreamed`. The filter needs neither.
+- Per-message timeout 10 to 10,000 ms, **default 1 s**. A `Sync` route needs it raised.
+- The Gateway, the extension and the backend Service share a namespace. The Service needs
+  `appProtocol: HTTP2`, and the backend can't use IAP, Cloud Armor or Cloud CDN.
+- `failOpen` and `forwardAttributes` for `GCPTrafficExtension` are not described on that
+  page: **unconfirmed**.
+
+## agentgateway
+
+Sources: [Kubernetes docs](https://agentgateway.dev/docs/kubernetes/latest/traffic-management/extproc/),
+[standalone docs](https://agentgateway.dev/docs/standalone/latest/configuration/traffic-management/extproc/).
+
+- Configured with `AgentgatewayPolicy` `traffic.extProc`. Headers, body and trailers;
+  bodies default to full-duplex streaming.
+- The server may end the request or response at any point: an immediate response.
+- Fails closed by default. Default timeout 10 s, adjustable.
+- `mode_override` is opt-in (`allowModeOverride`, default false). Older 1.2.x standalone
+  docs say `mode_override` and dynamic metadata are ignored.
+- Which attributes it sends is not documented: **unconfirmed**. Without one, the route
+  key would come from the `Host` header.
+- [Issue #3376](https://github.com/agentgateway/agentgateway/issues/3376) proposes passive
+  observability of x402 and MPP payments, not enforcement; a maintainer called it in scope
+  in principle.
+
+## What changes in the filter
+
+**Route identity** (Phase 2). A filter flag picks where the route key comes from:
+
+- `xds`, the default: Envoy's `xds.route_name`, as today.
+- `metadata`: a string field `route` in the request's `metadata_context`, in whichever
+  namespace carries it. On Google Cloud it is set per extension; on Envoy, route metadata
+  can be forwarded.
+- `host`: the `:authority` header, lower-cased, port stripped. A Radius Platform project
+  has one base URL, so a host maps naturally to a project.
+
+The source is chosen explicitly, never by fallback: a fallback would quietly move a
+misconfigured Envoy onto the `Host` header. A missing key still fails closed with
+`no_route_attribute`. The client address is read from `source.address` or `source.ip`,
+whichever the host sends, and attributes from whichever namespace carries them.
+
+**Keying on `Host` is safe only when the proxy routes by host too.** The client sets
+`Host`. With Envoy virtual hosts or Google URL maps, a request naming another host never
+reaches this backend. If the proxy routed by path alone, a buyer could name a cheaper or
+unpriced host and still reach the paid backend. Refusing unpriced routes stops the second
+case, not the first. `metadata` carries no such risk, since the proxy sets it per route.
+
+**Per host**: an example configuration, TLS on the hop to the filter (already a Phase 3
+item for Envoy), and a paid request that anyone can rerun.
+
+## The Google Cloud spike: questions
+
+Time-boxed, on GKE Gateway with a `GCPTrafficExtension`, one route to a test backend.
+First a throwaway ext_proc server that logs what arrives and answers 402 on demand in
+either phase, then this filter with a `metadata` route key.
+
+1. Does an immediate 402 with a body reach the client at request headers?
+2. At response headers, the `Sync` withhold? If not, `Sync` cannot run on Google Cloud:
+   stop, write it up, and claim 8 moves to *After v1.0*.
+3. Do 5 s and 10 s holds at response headers work?
+4. Which attributes and metadata arrive, under which namespace, in what format?
+5. What the callout hop adds at p50 and p99, on an unpaid and a paid request.
+
+The answers will be added to this page, dated.
