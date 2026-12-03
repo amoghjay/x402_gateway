@@ -1,0 +1,98 @@
+# The Google Cloud load balancer spike: a GKE Gateway (regional external Application Load
+# Balancer) in front of httpbin, with the logging callout attached to every request as a
+# traffic extension. Throwaway: apply it to a scratch cluster with GKE's Gateway API on.
+#
+#   kubectl create namespace spike
+#   kubectl -n spike create configmap gcp-callout-src --from-file=main.go --from-file=go.mod --from-file=go.sum
+#   kubectl apply -f k8s.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: httpbin, namespace: spike }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: httpbin } }
+  template:
+    metadata: { labels: { app: httpbin } }
+    spec:
+      containers:
+        - name: httpbin
+          image: mccutchen/go-httpbin:2.26.0
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /, port: 8080 } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: httpbin, namespace: spike }
+spec:
+  selector: { app: httpbin }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+# The callout, run from source so the spike needs no image registry.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gcp-callout, namespace: spike }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gcp-callout } }
+  template:
+    metadata: { labels: { app: gcp-callout } }
+    spec:
+      containers:
+        - name: callout
+          image: golang:1.27
+          command: ["/bin/sh", "-c", "mkdir /work && cp /src/* /work/ && cd /work && go build -o /callout . && exec /callout"]
+          ports: [{ containerPort: 8443 }]
+          volumeMounts: [{ name: src, mountPath: /src }]
+          # The first start downloads modules and compiles.
+          startupProbe: { httpGet: { path: /, port: 8443, scheme: HTTPS }, periodSeconds: 5, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /, port: 8443, scheme: HTTPS } }
+      volumes:
+        - name: src
+          configMap: { name: gcp-callout-src }
+---
+# HTTP2 is what the load balancer requires of a callout backend: HTTP/2 over TLS.
+apiVersion: v1
+kind: Service
+metadata: { name: gcp-callout, namespace: spike }
+spec:
+  selector: { app: gcp-callout }
+  ports: [{ port: 443, targetPort: 8443, appProtocol: HTTP2 }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: spike, namespace: spike }
+spec:
+  gatewayClassName: gke-l7-regional-external-managed
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: httpbin, namespace: spike }
+spec:
+  parentRefs: [{ name: spike }]
+  rules:
+    - backendRefs: [{ name: httpbin, port: 8080 }]
+---
+apiVersion: networking.gke.io/v1
+kind: GCPTrafficExtension
+metadata: { name: spike, namespace: spike }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: spike }
+  extensionChains:
+    - name: all
+      matchCondition:
+        celExpressions:
+          - celMatcher: request.path.startsWith("/")
+      extensions:
+        - name: callout
+          authority: gcp-callout.spike
+          backendRef: { group: "", kind: Service, name: gcp-callout, port: 443 }
+          supportedEvents: [RequestHeaders, ResponseHeaders]
+          timeout: 10s # the longest allowed; a Sync settle is held this long at most
+          failOpen: false
+          metadata:
+            route: spike-route # what -route-from=metadata would read

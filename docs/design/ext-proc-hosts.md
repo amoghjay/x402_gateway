@@ -179,3 +179,60 @@ either phase, then this filter with a `metadata` route key.
 5. What the callout hop adds at p50 and p99, on an unpaid and a paid request.
 
 The answers will be added to this page, dated.
+
+## Spike results, step 1 (2026-12-03)
+
+Run on a scratch GKE cluster (1.36.4, `us-central1-a`) with GKE's Gateway API on: a
+Gateway of class `gke-l7-regional-external-managed`, one HTTPRoute to httpbin, and a
+`GCPTrafficExtension` (`RequestHeaders`, `ResponseHeaders`, timeout 10 s, `failOpen:
+false`) calling a throwaway logging ext_proc server
+([`tools/spikes/gcp-callout`](../../tools/spikes/gcp-callout/)). This is the logging
+server, not the filter: no payment was made. Requests were sent from a laptop with curl.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | A 402 with a body at request headers | **Yes.** 6 of 6: status 402, the headers the server set and its JSON body reached the client; the backend was not called |
+| 2 | A 402 at response headers, in place of the backend's response | **Yes.** 6 of 6, and 3 of 3 after a 9 s hold. `Sync` can run here |
+| 3 | Holding a response | 5 s and 9 s holds were released intact (3 of 3 each). A 12 s hold was cut at 10 s with a 504. The 10 s `timeout` is real, and is the most the resource accepts |
+| 4 | What arrives | See below |
+| 5 | What the hop adds | **Not measured.** 30 plain requests through the extension took 0.10 to 0.23 s end to end from a laptop (one at 0.51 s), with no run without the extension to compare. Left for step 2 |
+
+**What arrives (question 4).**
+
+- Headers as `raw_value`: `:authority`, `:path`, `:method`, `:scheme`, the client's
+  headers, and `x-forwarded-for` (`<client>,<load balancer address>`),
+  `x-forwarded-proto`, `via: 1.1 google`.
+- **Metadata**, in `metadata_context.filter_metadata`, under one namespace per extension:
+  `com.google.lb_traffic_extension.<the lbTrafficExtension's full resource name>.<chain
+  name>.<extension name>`, holding the extension's `metadata` map as written
+  (`route: spike-route`). The filter's `-route-from=metadata` reads a `route` field from
+  any namespace, so it needs no change for this.
+- **No attributes.** `GCPTrafficExtension` has no field to ask for any (its schema, read
+  from the cluster, has `metadata`, `failOpen`, `forwardHeaders`, `timeout`,
+  `supportedEvents`, body modes and `observabilityMode`; no `forwardAttributes`). Through
+  GKE Gateway there is no `source.ip`: a Platform policy's per-client rules would take
+  the address from `x-forwarded-for`.
+- A header the server set on the request reached the backend, and one set on the response
+  reached the client.
+
+**Also learned.**
+
+- **TLS.** The load balancer connected to a certificate the server made for itself at
+  startup. It did not validate it.
+- **Health check.** With `appProtocol: HTTP2` the load balancer probes `GET /` over
+  HTTP/2 and TLS on the serving port (`GoogleHC/1.0`). The filter answers gRPC health
+  only, so it needs a plain HTTP 200 on that port, or a `HealthCheckPolicy` pointing
+  elsewhere (not tried).
+- **Rollout.** The extension was created about 3.5 minutes after the manifests were
+  applied and began to be called about 2.5 minutes after that. Until then requests passed
+  through uncalled. In the first seconds after it began, 3 of 8 requests got a 500 from
+  the load balancer without the server being called; the next 48 requests all behaved
+  as intended. So a newly attached extension serves unfiltered, then briefly fails closed,
+  before it settles: attach it before a route takes paid traffic.
+- **Failure.** A callout that outlasts the timeout is a 504 to the client, after the
+  backend has already answered. For the filter that is the "charged, not served" case its
+  held-payment record exists for.
+
+**Go / no-go for claim 8: go**, on what step 1 can show. Still to run (step 2): this
+filter behind the load balancer over TLS, with `-route-from=metadata` and one paid
+request, and the hop's cost against a run without the extension.
