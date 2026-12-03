@@ -70,7 +70,7 @@ spec:
             - /bin/sh
             - -c
             - >-
-              git clone --depth 1 -b m6c-filter-tls https://github.com/amoghjay/x402_gateway /src &&
+              git clone --depth 1 -b main https://github.com/amoghjay/x402_gateway /src &&
               cd /src && git log --oneline -1 &&
               go build -o /bin-out/ ./cmd/x402-filter ./cmd/x402-settler
           volumeMounts: [{ name: bin, mountPath: /bin-out }]
