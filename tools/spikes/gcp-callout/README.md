@@ -22,3 +22,13 @@ kubectl -n spike logs deploy/gcp-callout  # what the load balancer sent
 ```
 
 A newly created extension is not called for the first few minutes.
+
+## Step 2: the filter itself
+
+[`filter.yaml`](filter.yaml) puts the x402 filter behind the same load balancer, with
+Redis and the settler, built from source in the pod. Its header says how to make the TLS
+secret first. Then an unpaid request gets the filter's 402, and
+`x402-buyer pay -network testnet http://<address>/get` pays it. Paths under `/hop/` and
+`/base/` skip the filter, for timing the callout hop.
+
+Delete the cluster when done; it bills for as long as it exists.
