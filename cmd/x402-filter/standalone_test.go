@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/extproc"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 )
 
@@ -37,6 +38,12 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A host key no request can match: an upper-case letter and a port.
+	blockedHost := filepath.Join(dir, "host.json")
+	if err := os.WriteFile(blockedHost, []byte(example(t, "Weather.example.com:8080")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, c := range []struct {
 		args []string
 		code int
@@ -48,6 +55,10 @@ func TestValidate(t *testing.T) {
 		{[]string{broken}, 1, "unreadable"},
 		{[]string{filepath.Join(dir, "missing")}, 1, "unreadable"},
 		{[]string{"-route-keys", "httproute", good}, 1, "BLOCKED   weather"},
+		{[]string{"-route-from", "host", good}, 0, "priced    weather"},
+		{[]string{"-route-from", "host", blockedHost}, 1, "BLOCKED   Weather.example.com:8080"},
+		{[]string{"-route-from", "metadata", good}, 0, "priced    weather"},
+		{[]string{"-route-from", "auto", good}, 2, ""},
 		{[]string{}, 2, ""},
 		{[]string{"-networks", "nowhere", good}, 2, ""},
 	} {
@@ -63,20 +74,32 @@ func TestResolveDefaultsFollowTheMode(t *testing.T) {
 		name   string
 		c      config
 		keys   pricing.KeyStyle
+		from   extproc.RouteSource
 		refuse bool
 		err    bool
 	}{
-		{"configmap", config{namespace: "x402-system"}, pricing.KeysHTTPRoute, false, false},
-		{"configmap needs a namespace", config{}, 0, false, true},
-		{"standalone needs no namespace", config{pricesDir: "/etc/x402"}, pricing.KeysName, true, false},
-		{"standalone, served free on purpose", config{pricesDir: "/etc/x402", unpriced: "serve"}, pricing.KeysName, false, false},
-		{"a mounted ConfigMap", config{pricesDir: "/etc/x402", routeKeys: "httproute"}, pricing.KeysHTTPRoute, true, false},
-		{"bad -unpriced", config{pricesDir: "/etc/x402", unpriced: "free"}, 0, false, true},
-		{"bad -route-keys", config{pricesDir: "/etc/x402", routeKeys: "names"}, 0, false, true},
+		{"configmap", config{namespace: "x402-system"}, pricing.KeysHTTPRoute, extproc.RouteFromXDS, false, false},
+		{"configmap needs a namespace", config{}, 0, 0, false, true},
+		{"standalone needs no namespace", config{pricesDir: "/etc/x402"}, pricing.KeysName, extproc.RouteFromXDS, true, false},
+		{"standalone, served free on purpose", config{pricesDir: "/etc/x402", unpriced: "serve"}, pricing.KeysName, extproc.RouteFromXDS, false, false},
+		{"a mounted ConfigMap", config{pricesDir: "/etc/x402", routeKeys: "httproute"}, pricing.KeysHTTPRoute, extproc.RouteFromXDS, true, false},
+		{"bad -unpriced", config{pricesDir: "/etc/x402", unpriced: "free"}, 0, 0, false, true},
+		{"bad -route-keys", config{pricesDir: "/etc/x402", routeKeys: "names"}, 0, 0, false, true},
+
+		{"-route-from=xds, spelled out", config{pricesDir: "/etc/x402", routeFrom: "xds"}, pricing.KeysName, extproc.RouteFromXDS, true, false},
+		{"host", config{pricesDir: "/etc/x402", routeFrom: "host"}, pricing.KeysHost, extproc.RouteFromHost, true, false},
+		{"host, -route-keys=name is redundant", config{pricesDir: "/etc/x402", routeFrom: "host", routeKeys: "name"}, pricing.KeysHost, extproc.RouteFromHost, true, false},
+		{"host never serves unpriced", config{pricesDir: "/etc/x402", routeFrom: "host", unpriced: "serve"}, 0, 0, false, true},
+		{"host needs -prices-dir", config{namespace: "x402-system", routeFrom: "host"}, 0, 0, false, true},
+		{"metadata", config{pricesDir: "/etc/x402", routeFrom: "metadata"}, pricing.KeysName, extproc.RouteFromMetadata, true, false},
+		{"metadata may serve unpriced", config{pricesDir: "/etc/x402", routeFrom: "metadata", unpriced: "serve"}, pricing.KeysName, extproc.RouteFromMetadata, false, false},
+		{"metadata with HTTPRoute keys", config{pricesDir: "/etc/x402", routeFrom: "metadata", routeKeys: "httproute"}, 0, 0, false, true},
+		{"metadata needs -prices-dir", config{namespace: "x402-system", routeFrom: "metadata"}, 0, 0, false, true},
+		{"bad -route-from", config{pricesDir: "/etc/x402", routeFrom: "auto"}, 0, 0, false, true},
 	} {
-		keys, refuse, err := c.c.resolve()
-		if (err != nil) != c.err || (err == nil && (keys != c.keys || refuse != c.refuse)) {
-			t.Errorf("%s: %v, %v, %v; want %v, %v, error %v", c.name, keys, refuse, err, c.keys, c.refuse, c.err)
+		keys, from, refuse, err := c.c.resolve()
+		if (err != nil) != c.err || (err == nil && (keys != c.keys || from != c.from || refuse != c.refuse)) {
+			t.Errorf("%s: %v, %v, %v, %v; want %v, %v, %v, error %v", c.name, keys, from, refuse, err, c.keys, c.from, c.refuse, c.err)
 		}
 	}
 }

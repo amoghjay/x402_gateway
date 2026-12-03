@@ -42,7 +42,7 @@ func runSync(args []string, stderr io.Writer) int {
 	fs.StringVar(&s.OrganizationID, "organization", "", "the Radius Platform organization ID")
 	fs.StringVar(&s.ProjectID, "project", "", "the Radius Platform project ID")
 	fs.StringVar(&s.KeyFile, "key-file", "", "a file holding the project's Platform API key; re-read on every fetch")
-	fs.Var(&routes, "route", "an Envoy route name the project governs; repeat for each route")
+	fs.Var(&routes, "route", "a route the project governs, as the filter keys it: an Envoy route name, or with the filter's -route-from, the metadata value or the host; repeat for each route")
 	fs.StringVar(&s.NoPolicy, "no-policy", "deny", "what the routes answer before any policy was loaded: deny (503 policy_unavailable) or allow")
 	interval := fs.Duration("interval", controller.DefaultPollInterval, "how often the compiled policy is fetched (±10 %); at least 1s")
 	platformURL := fs.String("platform-api-url", platform.DefaultBaseURL, "the Radius Platform API")

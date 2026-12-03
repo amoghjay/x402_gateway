@@ -1,10 +1,11 @@
 # ext_proc hosts: running the filter beyond Envoy
 
-Status: research, 2026-12-02. Route identity (the change below) is next in Phase 2, and a
-Google Cloud load balancer spike runs beside it; their results decide v1.0 claim 8, "It
-runs beyond Envoy" ([ROADMAP](../../ROADMAP.md)). Vendor documentation was read on
-2026-12-02. Anything marked **unconfirmed** was not found in the documentation and has to
-be tested before it is relied on. Nothing on this page has been run yet.
+Status: research, 2026-12-02. Route identity (the change below) is built, and run on
+plain Envoy only; a Google Cloud load balancer spike follows, and its results decide v1.0
+claim 8, "It runs beyond Envoy" ([ROADMAP](../../ROADMAP.md)). Vendor documentation was
+read on 2026-12-02. Anything marked **unconfirmed** was not found in the documentation and
+has to be tested before it is relied on. Nothing on this page has been run on a host other
+than Envoy yet.
 
 ## Summary
 
@@ -128,19 +129,32 @@ Sources: [Kubernetes docs](https://agentgateway.dev/docs/kubernetes/latest/traff
 
 ## What changes in the filter
 
-**Route identity** (Phase 2). A filter flag picks where the route key comes from:
+**Route identity** (Phase 2, built 2026-12-02). The filter flag `-route-from` picks
+where the route key comes from:
 
-- `xds`, the default: Envoy's `xds.route_name`, as today.
+- `xds`, the default: Envoy's `xds.route_name`, as before.
 - `metadata`: a string field `route` in the request's `metadata_context`, in whichever
   namespace carries it. On Google Cloud it is set per extension; on Envoy, route metadata
-  can be forwarded.
-- `host`: the `:authority` header, lower-cased, port stripped. A Radius Platform project
-  has one base URL, so a host maps naturally to a project.
+  can be forwarded. Namespaces that carry it must agree, or the request is refused.
+- `host`: the `:authority` header, lower-cased, with the port and a trailing dot dropped.
+  A Radius Platform project has one base URL, so a host maps naturally to a project.
 
 The source is chosen explicitly, never by fallback: a fallback would quietly move a
 misconfigured Envoy onto the `Host` header. A missing key still fails closed with
 `no_route_attribute`. The client address is read from `source.address` or `source.ip`,
 whichever the host sends, and attributes from whichever namespace carries them.
+
+`metadata` and `host` work with a price directory (`-prices-dir`), not with the
+controller's table, which is keyed by HTTPRoute. `host` also refuses to start unless
+unlisted routes are refused, and counts refused hosts under one metric label: the client
+picks the host, so an unlisted one must neither be served free nor add a metric series.
+
+Run on plain Envoy with Docker Compose on 2026-12-02
+([`compose.host.yaml`](../../deploy/compose/compose.host.yaml),
+[`smoke.host.sh`](../../deploy/compose/smoke.host.sh), 6 of 6): the priced host answers
+402 however it is spelled, and an unlisted host is refused with a 503. One thing that run
+showed: Envoy asks the filter about a request before it looks for a route, so a host with
+no virtual host is answered by the filter's 503, not by Envoy's 404.
 
 **Keying on `Host` is safe only when the proxy routes by host too.** The client sets
 `Host`. With Envoy virtual hosts or Google URL maps, a request naming another host never

@@ -84,6 +84,19 @@ jobs:
       - name: Down
         if: always()
         run: docker compose down -v
+      # The same stack keyed by the request's host, with no route name sent to the filter.
+      - name: Up, keyed by host
+        run: docker compose -f compose.yaml -f compose.host.yaml up -d
+      - name: Smoke, keyed by host
+        run: ./smoke.host.sh
+      - name: Validate the host-keyed table
+        run: docker compose -f compose.yaml -f compose.host.yaml run --rm filter validate -route-from host /etc/x402/prices
+      - name: Logs, keyed by host
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.host.yaml logs --no-color
+      - name: Down, keyed by host
+        if: always()
+        run: docker compose -f compose.yaml -f compose.host.yaml down -v
 
   go:
     needs: changes

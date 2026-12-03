@@ -38,11 +38,41 @@ func TestKeyStyles(t *testing.T) {
 		{KeysName, strings.Repeat("a", 129), "", false},
 		{KeysHTTPRoute, "httproute/demo/httpbin/rule/0/match/0", "httproute/demo/httpbin", true},
 		{KeysHTTPRoute, "weather", "", false},
+		{KeysHost, "api.example.com", "api.example.com", true},
+		{KeysHost, "API.Example.COM:8443", "api.example.com", true},
+		{KeysHost, "api.example.com.", "api.example.com", true},
+		{KeysHost, "203.0.113.5:80", "203.0.113.5", true},
+		{KeysHost, "[2001:DB8::1]:8443", "2001:db8::1", true},
+		{KeysHost, "[::1]", "::1", true},
+		{KeysHost, "[::1]x", "", false},
+		{KeysHost, "[::1", "", false},
+		{KeysHost, "[fe80::1%eth0]", "", false},
+		{KeysHost, "[203.0.113.5]", "", false},
+		{KeysHost, "user@api.example.com", "", false},
+		{KeysHost, "api.example.com/x", "", false},
+		{KeysHost, ":8080", "", false},
+		{KeysHost, "", "", false},
+		{KeysHost, strings.Repeat("a", 129), "", false},
 	} {
 		k, ok := c.style.Key(c.xds)
 		if ok != c.ok || (ok && k != c.key) {
 			t.Errorf("%s.Key(%q) = %q, %v; want %q, %v", c.style, c.xds, k, ok, c.key, c.ok)
 		}
+	}
+	// A host-keyed table takes only keys a request's host can turn into.
+	for key, ok := range map[string]bool{
+		"api.example.com": true, "2001:db8::1": true, "203.0.113.5": true,
+		"API.example.com": false, "api.example.com:8443": false, "api.example.com.": false,
+		"[2001:db8::1]": false, "2001:DB8::1": false, "2001:db8:0::1": false, "a/b": false,
+	} {
+		hosted := strings.Replace(string(example(t)), "httproute/demo/httpbin", key, 1)
+		p, err := ParseKeys([]byte(hosted), KeysHost, radius.Testnet)
+		if _, loaded := p.Lookup(key); loaded != ok {
+			t.Errorf("host key %q: loaded %v, want %v (%v)", key, loaded, ok, err)
+		}
+	}
+	if KeysHost.String() != "host" {
+		t.Errorf("KeysHost prints as %q", KeysHost)
 	}
 	for _, s := range []string{"httproute", "name"} {
 		if k, err := ParseKeyStyle(s); err != nil || k.String() != s {
