@@ -260,6 +260,13 @@ and claimed the orphan (the one the old pod had sent to `/settle` before dying) 
 expiry was checked before asking the chain. Fixed in #50: a job past `validBefore` is
 checked with `authorizationState` first.
 
-Not yet: a second buyer through `radius-cli`, metrics. After M5: the hardening backlog
-(loss limit, metrics, Permit2, TLS on the hop, a receipts endpoint), the showcase, and
-the testnet soak that gates mainnet.
+Not yet, as of that check: a second buyer through `radius-cli`, metrics. After M5: the
+hardening backlog (loss limit, metrics, Permit2, TLS on the hop, a receipts endpoint),
+the showcase, and the testnet soak that gates mainnet.
+
+**Since then.** This section records the first live check. Later work has its own
+records: settling while the response is held and the policy routes in the
+[request-path budget](design/request-path-budget.md); metrics, the standalone mode, TLS on
+the filter's port and the current state in the [ROADMAP](../ROADMAP.md); and the filter
+behind a Google Cloud load balancer instead of Envoy, where it took a payment on
+2026-12-03, in [ext_proc hosts](design/ext-proc-hosts.md).

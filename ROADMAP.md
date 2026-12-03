@@ -1,12 +1,18 @@
 # Roadmap to v1.0
 
-**Status (2026-11-23).** The gate is live on GKE with Envoy Gateway, on Radius testnet
+**Status (2026-12-03).** The gate is live on GKE with Envoy Gateway, on Radius testnet
 and Base Sepolia. It holds each paid response until its payment has settled, and no
 failure drill has released a response unpaid. Phase 1 is done: a Radius Platform project's
 policy (allow, deny, rate limits, free quotas, bot signatures, several payment options)
-drives routes on the cluster, and its exit test passed on 2026-11-23. The gate is testnet
-only, its filter and settler export no metrics, and it installs only by following
-[`deploy/k8s/`](deploy/k8s/README.md).
+drives routes on the cluster, and its exit test passed on 2026-11-23.
+
+Phase 2 is in progress. The gate now exports Prometheus metrics, runs without Kubernetes
+(`docker compose up` with a plain Envoy), and enforces a Platform project's policy there
+too. On 2026-12-03 the same filter ran behind a **Google Cloud load balancer** instead of
+Envoy and took a payment: one paid request on a scratch cluster, held until it settled
+([how, and what it does not show](docs/design/ext-proc-hosts.md#spike-results-step-2-2026-12-03)).
+The gate is still testnet only, has no alert rules, chart or public images yet, and has
+not been load tested.
 
 This roadmap has one finish line, v1.0, and four phases to reach it. Anything that is
 not needed to cross that line is listed under [After v1.0](#after-v10) and waits.
@@ -24,7 +30,7 @@ v1.0 is done when all eight of these are true, each shown by a test anyone can r
 | 5 | **It can be operated.** | Prometheus metrics for every decision and every settlement outcome, alert rules, and no payment headers in logs. |
 | 6 | **Its cost is measured.** | A load test with stated percentiles, and a side-by-side benchmark against single-container payment gateways on the same cluster, API, buyer and load. Raw results in the repo. |
 | 7 | **It has taken real money.** | A 7-day testnet soak with every correctness indicator at target, then a mainnet canary on one route. |
-| 8 | **It runs beyond Envoy.** | A Google Cloud load balancer calls the same filter and reaches a paid 200, with the response held until the payment settles. Conditional on the Phase 2 spike: if the load balancer cannot hold a response for the filter, this claim moves to *After v1.0* with the spike's write-up as its record. |
+| 8 | **It runs beyond Envoy.** | A Google Cloud load balancer calls the same filter and reaches a paid 200, with the response held until the payment settles. The Phase 2 spike that this claim was conditional on passed on 2026-12-03 ([results](docs/design/ext-proc-hosts.md#spike-results-step-1-2026-12-03)), so the claim stays in v1.0. It is shown when Phase 3's rerunnable version passes, not by the spike's single request. |
 
 **Correctness indicators** (a payment gate is judged on these before availability):
 
@@ -112,6 +118,18 @@ Everything a team needs to try it in ten minutes and run it without us.
   while the payment settles, and hold a response for as long as a settlement takes, and
   what the extra hop costs. The answers decide claim 8.
 
+**Progress (2026-12-03).**
+
+| Item | State |
+|---|---|
+| Metrics | Done (#118): every filter decision, settlement outcome and dependency call; payment headers redacted in debug logs. Alert rules are still to do |
+| Standalone mode, refuse unpriced routes | Done (#120, #124): `-prices-dir`, a `validate` command, [`deploy/compose/`](deploy/compose/README.md), smoke-tested in CI |
+| Platform policies without Kubernetes | Done (#122): `x402-controller sync`, run against a production Platform project |
+| Route identity beyond Envoy | Done (#128): `-route-from xds`, `metadata` or `host`; the host mode runs in CI on plain Envoy |
+| Google Cloud load balancer spike | Done, passed (#131). The answers: a 402 on the request, yes; a 402 in place of the response, yes; a response held up to 10 s; the route carried as extension metadata; about 5 ms added at the median. Then one paid request through this filter, held 683 ms until it settled on Radius testnet |
+| TLS on the filter's gRPC port | Flags done (#130), pulled forward from Phase 3 because the load balancer requires TLS on that hop |
+| Install (chart, public images), client interop in CI, contract-wallet signatures, load test, alert rules | To do |
+
 **Exit test.** Someone who has not seen the repo installs it both ways from the README,
 pays with a reference client, and reads the latency of that request from a metric.
 
@@ -121,10 +139,15 @@ then the Helm chart (the rendered manifest stays).
 ### Phase 3 — Proof (M6d)
 
 - Start the 7-day soak on the Phase 2 build. It runs alongside the rest of this phase.
-- TLS between Envoy and the filter.
-- Google Cloud load balancer support, if the Phase 2 spike passes: the filter behind a
-  Service Extensions callout on GKE Gateway, over TLS, with an example configuration and
-  a rerunnable paid request.
+- TLS between Envoy and the filter. The filter's side is built (`-tls-cert`, `-tls-key`,
+  #130); what remains is Envoy's side (a CA and a `BackendTLSPolicy`), how certificates
+  are issued, and reloading a renewed one without a restart.
+- Google Cloud load balancer support (the Phase 2 spike passed): the filter behind a
+  Service Extensions callout on GKE Gateway, with an example configuration and a
+  rerunnable paid request. Beyond what the spike showed, this needs HTTPS at the load
+  balancer's front, a certificate the load balancer validates, a second filter replica,
+  a failure drill or two, and the wait while a new extension takes effect handled, since
+  traffic passes unfiltered until it does.
 - A reconciliation check: every payment the gate recorded against the transfers on chain.
 - The benchmark: this gate and single-container payment gateways on the same cluster,
   API, buyer and load. Added latency at p50 and p99, behaviour with two replicas, and
@@ -133,7 +156,7 @@ then the Helm chart (the rendered manifest stays).
 
 **Exit test.** The soak ends with every correctness indicator at target and
 reconciliation at zero difference, the benchmark can be rerun from the repo, and a paid
-request through a Google Cloud load balancer passes (unless the spike moved claim 8 out).
+request through a Google Cloud load balancer passes.
 
 **Cut first.** A third gateway in the benchmark (one comparison stays).
 
@@ -221,6 +244,10 @@ Enforcing x402 in infrastructure with the application untouched is not new eithe
 What this project adds:
 
 - **Inside the cluster's own Envoy,** not a CDN and not a second proxy.
+- **Not tied to Envoy.** The filter speaks Envoy's external-processing protocol, which
+  Google Cloud's load balancers speak too. It has taken a payment behind one, with the
+  response held until settled (one request, 2026-12-03); making that rerunnable is
+  Phase 3.
 - **The response is held until the payment has settled,** with replay and overdraft
   state shared by every replica. Drilled, with the results in the repo.
 - **A policy, not only a price.** Rules, limits, quotas and payment options come from
