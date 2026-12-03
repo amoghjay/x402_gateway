@@ -20,7 +20,9 @@ and gets a `200`. `kubectl delete` it and the route is free again. The backend p
 restarts, and it learns who paid from one request header.
 
 **Status: live on GKE against Radius testnet** (checked 2026-11-04). Testnet only:
-mainnet waits on a soak, see [ROADMAP.md](ROADMAP.md).
+mainnet waits on a soak, see [ROADMAP.md](ROADMAP.md). The same filter has also taken a
+payment behind a Google Cloud load balancer, with no Envoy of ours in the path
+([below](#beyond-envoy)).
 
 | Check, on the live cluster | Result |
 |---|---|
@@ -206,6 +208,26 @@ economic. Whether Radius is measurably faster for a held response stays open unt
 fast lane runs end to end. The argument and its evidence are in
 [ROADMAP.md](ROADMAP.md#why-radius).
 
+## Beyond Envoy
+
+The filter is an external-processing (`ext_proc`) service, and Envoy is not the only
+thing that calls one. Google Cloud's Application Load Balancers do, through Service
+Extensions. On 2026-12-03 this filter ran behind one on GKE Gateway, with two flags
+changed and no change to its payment logic:
+
+| Check, through a Google Cloud load balancer | Result |
+|---|---|
+| unpaid request | 402 from the filter, 180 of 180 |
+| paid request (0.001 SBC, Radius testnet) | 200; the response was held 683 ms until the payment settled, then released with its receipt |
+| where the route came from | metadata the load balancer attaches to its calls (`-route-from=metadata`) |
+| the hop to the filter | TLS (`-tls-cert`, `-tls-key`); about 5 ms added at the median |
+
+That is one paid request on a scratch cluster, not a drill set or a load test. What was
+run, what it found and what it does not show are in
+[docs/design/ext-proc-hosts.md](docs/design/ext-proc-hosts.md), with the manifests in
+[`tools/spikes/gcp-callout/`](tools/spikes/gcp-callout/). Making it a supported, rerunnable
+setup is in the [roadmap](ROADMAP.md).
+
 ## Run it yourself
 
 Without Kubernetes: [`deploy/compose/`](deploy/compose/README.md), as above. On GKE:
@@ -222,8 +244,8 @@ then our CRD, Redis, the filter, the controller, the settler and the demo.
 | `cmd/` | `x402-filter`, `x402-controller`, `x402-settler`, and `x402-buyer` (a test client) |
 | `internal/` | the ext_proc server, the local verifier, the Redis reserve and settle stream, the controller ([map](docs/architecture.md#repository-map)) |
 | `deploy/` | Terraform for GKE, Kubernetes manifests, and `compose/`: the gate with Docker Compose and a plain Envoy |
-| `docs/` | [architecture](docs/architecture.md), the [request-path budget](docs/design/request-path-budget.md) and its measurements, design notes |
-| `tools/` | the demo walkthrough, [drill scripts](tools/drills/README.md), latency probes, GKE pause/resume |
+| `docs/` | [architecture](docs/architecture.md), the [request-path budget](docs/design/request-path-budget.md) and its measurements, [running beyond Envoy](docs/design/ext-proc-hosts.md), design notes |
+| `tools/` | the demo walkthrough, [drill scripts](tools/drills/README.md), latency probes, GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
 | `legacy/llm-gateway/` | where this started: an app-level pay-per-prompt gateway and the [audit findings](legacy/llm-gateway/REPORT.md) that moved enforcement into the data plane |
 
 ## Development

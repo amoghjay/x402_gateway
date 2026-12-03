@@ -1,0 +1,158 @@
+# Step 2 of the Google Cloud spike: the x402 filter itself behind the load balancer, in
+# place of the logging callout. Apply after k8s.yaml, on the same scratch cluster.
+#
+# The filter and the settler are built from source in the pod (the repository is public),
+# so the spike needs no image registry. Before applying:
+#
+#   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+#     -subj /CN=x402-filter.spike -keyout tls.key -out tls.crt
+#   kubectl -n spike create secret tls x402-filter-tls --cert=tls.crt --key=tls.key
+#   kubectl apply -f filter.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: x402-prices, namespace: spike }
+data:
+  # Keyed by the "route" value the traffic extension sends as metadata (below).
+  prices.json: |
+    {
+      "schemaVersion": 1,
+      "routes": {
+        "spike-route": {
+          "network": "eip155:72344",
+          "price": "1000",
+          "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+          "payTo": "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4",
+          "assetTransferMethod": "eip3009",
+          "maxTimeoutSeconds": 300,
+          "failureMode": "Closed",
+          "captureMode": "Sync",
+          "description": "One echo from httpbin, through a Google Cloud load balancer",
+          "mimeType": "application/json"
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis, namespace: spike }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      containers:
+        - name: redis
+          image: redis:8.10.2-alpine
+          ports: [{ containerPort: 6379 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, namespace: spike }
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: x402-filter, namespace: spike }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: x402-filter } }
+  template:
+    metadata: { labels: { app: x402-filter } }
+    spec:
+      initContainers:
+        - name: build
+          image: golang:1.27
+          env: [{ name: CGO_ENABLED, value: "0" }]
+          command:
+            - /bin/sh
+            - -c
+            - >-
+              git clone --depth 1 -b main https://github.com/amoghjay/x402_gateway /src &&
+              cd /src && git log --oneline -1 &&
+              go build -o /bin-out/ ./cmd/x402-filter ./cmd/x402-settler
+          volumeMounts: [{ name: bin, mountPath: /bin-out }]
+      containers:
+        - name: filter
+          image: gcr.io/distroless/static-debian13:nonroot
+          command: [/bin-out/x402-filter]
+          args:
+            - -prices-dir=/etc/x402/prices
+            - -route-from=metadata # the route is the extension's "route" metadata
+            - -redis=redis:6379
+            - -networks=testnet
+            - -tls-cert=/etc/x402/tls/tls.crt
+            - -tls-key=/etc/x402/tls/tls.key
+          ports: [{ containerPort: 9002 }, { containerPort: 9090 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 9090 } }
+          volumeMounts:
+            - { name: bin, mountPath: /bin-out }
+            - { name: prices, mountPath: /etc/x402/prices }
+            - { name: tls, mountPath: /etc/x402/tls }
+        - name: settler
+          image: gcr.io/distroless/static-debian13:nonroot
+          command: [/bin-out/x402-settler]
+          args: [-redis=redis:6379, -networks=testnet]
+          volumeMounts: [{ name: bin, mountPath: /bin-out }]
+      volumes:
+        - { name: bin, emptyDir: {} }
+        - { name: prices, configMap: { name: x402-prices } }
+        - { name: tls, secret: { secretName: x402-filter-tls } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: x402-filter, namespace: spike }
+spec:
+  selector: { app: x402-filter }
+  ports: [{ port: 443, targetPort: 9002, appProtocol: HTTP2 }]
+---
+# The load balancer's health check goes to the filter's plain HTTP readiness endpoint.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata: { name: x402-filter, namespace: spike }
+spec:
+  targetRef: { group: "", kind: Service, name: x402-filter }
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        portSpecification: USE_FIXED_PORT
+        port: 9090
+        requestPath: /healthz
+---
+# The extension, now calling the filter for everything except two path prefixes kept for
+# measuring what the callout hop costs: /hop/ goes through the logging callout (which
+# passes the request on), and /base/ through no extension at all. Both end at httpbin.
+apiVersion: networking.gke.io/v1
+kind: GCPTrafficExtension
+metadata: { name: spike, namespace: spike }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: Gateway, name: spike }
+  extensionChains:
+    - name: hop
+      matchCondition:
+        celExpressions:
+          - celMatcher: request.path.startsWith("/hop/")
+      extensions:
+        - name: logging
+          authority: gcp-callout.spike
+          backendRef: { group: "", kind: Service, name: gcp-callout, port: 443 }
+          supportedEvents: [RequestHeaders, ResponseHeaders]
+          timeout: 10s
+          failOpen: false
+    - name: paid
+      matchCondition:
+        celExpressions:
+          - celMatcher: '!request.path.startsWith("/base/")'
+      extensions:
+        - name: callout
+          authority: x402-filter.spike
+          backendRef: { group: "", kind: Service, name: x402-filter, port: 443 }
+          supportedEvents: [RequestHeaders, ResponseHeaders]
+          timeout: 10s
+          failOpen: false
+          metadata:
+            route: spike-route

@@ -1,11 +1,13 @@
 # ext_proc hosts: running the filter beyond Envoy
 
-Status: research, 2026-12-02. Route identity (the change below) is built, and run on
-plain Envoy only; a Google Cloud load balancer spike follows, and its results decide v1.0
-claim 8, "It runs beyond Envoy" ([ROADMAP](../../ROADMAP.md)). Vendor documentation was
-read on 2026-12-02. Anything marked **unconfirmed** was not found in the documentation and
-has to be tested before it is relied on. Nothing on this page has been run on a host other
-than Envoy yet.
+Status: research, with a first run on Google Cloud. Route identity (the change below) is
+built. A spike on 2026-12-03 put a logging server and then this filter behind a Google
+Cloud load balancer on GKE Gateway: the filter returned its 402, held a paid response
+until the payment settled, and released it ([results](#spike-results-step-1-2026-12-03)).
+That is one paid request on a scratch cluster, not a drill set; v1.0 claim 8, "It runs
+beyond Envoy" ([ROADMAP](../../ROADMAP.md)), still needs its Phase 3 work. Vendor
+documentation was read on 2026-12-02. Anything marked **unconfirmed** was not found in the
+documentation and has not been tested.
 
 ## Summary
 
@@ -179,3 +181,111 @@ either phase, then this filter with a `metadata` route key.
 5. What the callout hop adds at p50 and p99, on an unpaid and a paid request.
 
 The answers will be added to this page, dated.
+
+## Spike results, step 1 (2026-12-03)
+
+Run on a scratch GKE cluster (1.36.4, `us-central1-a`) with GKE's Gateway API on: a
+Gateway of class `gke-l7-regional-external-managed`, one HTTPRoute to httpbin, and a
+`GCPTrafficExtension` (`RequestHeaders`, `ResponseHeaders`, timeout 10 s, `failOpen:
+false`) calling a throwaway logging ext_proc server
+([`tools/spikes/gcp-callout`](../../tools/spikes/gcp-callout/)). This is the logging
+server, not the filter: no payment was made. Requests were sent from a laptop with curl.
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | A 402 with a body at request headers | **Yes.** 6 of 6: status 402, the headers the server set and its JSON body reached the client; the backend was not called |
+| 2 | A 402 at response headers, in place of the backend's response | **Yes.** 6 of 6, and 3 of 3 after a 9 s hold. `Sync` can run here |
+| 3 | Holding a response | 5 s and 9 s holds were released intact (3 of 3 each). A 12 s hold was cut at 10 s with a 504. The 10 s `timeout` is real, and is the most the resource accepts |
+| 4 | What arrives | See below |
+| 5 | What the hop adds | **Not measured.** 30 plain requests through the extension took 0.10 to 0.23 s end to end from a laptop (one at 0.51 s), with no run without the extension to compare. Left for step 2 |
+
+**What arrives (question 4).**
+
+- Headers as `raw_value`: `:authority`, `:path`, `:method`, `:scheme`, the client's
+  headers, and `x-forwarded-for` (`<client>,<load balancer address>`),
+  `x-forwarded-proto`, `via: 1.1 google`.
+- **Metadata**, in `metadata_context.filter_metadata`, under one namespace per extension:
+  `com.google.lb_traffic_extension.<the lbTrafficExtension's full resource name>.<chain
+  name>.<extension name>`, holding the extension's `metadata` map as written
+  (`route: spike-route`). The filter's `-route-from=metadata` reads a `route` field from
+  any namespace, so it needs no change for this.
+- **No attributes.** `GCPTrafficExtension` has no field to ask for any (its schema, read
+  from the cluster, has `metadata`, `failOpen`, `forwardHeaders`, `timeout`,
+  `supportedEvents`, body modes and `observabilityMode`; no `forwardAttributes`). Through
+  GKE Gateway there is no `source.ip`: a Platform policy's per-client rules would take
+  the address from `x-forwarded-for`.
+- A header the server set on the request reached the backend, and one set on the response
+  reached the client.
+
+**Also learned.**
+
+- **TLS.** The load balancer connected to a certificate the server made for itself at
+  startup. It did not validate it.
+- **Health check.** With `appProtocol: HTTP2` the load balancer probes `GET /` over
+  HTTP/2 and TLS on the serving port (`GoogleHC/1.0`). The filter answers gRPC health
+  only. A `HealthCheckPolicy` on the callout's Service (`type: HTTP`, a fixed port, a
+  path) moved the probes to a plain HTTP port: about 45 s after it was applied they
+  arrived there as HTTP/1.1, the backend stayed healthy, and callouts kept working. So
+  the filter can answer the health check on its metrics port, with its gRPC port
+  unchanged.
+- **Rollout.** The extension was created about 3.5 minutes after the manifests were
+  applied and began to be called about 2.5 minutes after that. Until then requests passed
+  through uncalled. In the first seconds after it began, 3 of 8 requests got a 500 from
+  the load balancer without the server being called; the next 48 requests all behaved
+  as intended. So a newly attached extension serves unfiltered, then briefly fails closed,
+  before it settles: attach it before a route takes paid traffic.
+- **Failure.** A callout that outlasts the timeout is a 504 to the client, after the
+  backend has already answered. For the filter that is the "charged, not served" case its
+  held-payment record exists for.
+
+## Spike results, step 2 (2026-12-03)
+
+The same cluster and Gateway, with the extension now calling this filter
+([`filter.yaml`](../../tools/spikes/gcp-callout/filter.yaml)): built from the branch of
+#130 (TLS flags; it includes route identity), run with `-route-from=metadata`,
+`-tls-cert`/`-tls-key` on a self-signed certificate, `-prices-dir` with one route priced at
+0.001 SBC on Radius testnet (`Sync`), Redis and the settler beside it. The load balancer's
+health check went to the filter's `/healthz` through a `HealthCheckPolicy`.
+
+- **Unpaid request: 402** from the filter, 180 of 180, with the route read from the
+  extension's metadata (`route: spike-route` in the filter's log).
+- **One paid request: 200**, with the project's own buyer (`x402-buyer pay`). The filter
+  logged the payment accepted on the request (539 ms, which includes the facilitator's
+  `/verify`), then `settled; released` on the response (683 ms held), and the client got
+  httpbin's answer with the settlement receipt. Radius testnet tx
+  [`0x292174ee…cdd7`](https://testnet.radiustech.xyz/tx/0x292174ee5d10a3368d49e801e5089cebb46c76655c88a594513f671b9ad6cdd7);
+  the buyer's balance fell by exactly 0.001 SBC. httpbin received `X-X402-Payer` and
+  `X-X402-Payment-Id`.
+- **What the hop adds (question 5).** Time to first byte from a laptop, one connection
+  per run, 177 requests per path after dropping each run's first:
+
+  | Path | What it passes through | p50 | p90 | p99 |
+  |---|---|---|---|---|
+  | `/base/x` | load balancer → httpbin, no extension | 53.9 ms | 196.8 ms | 379.4 ms |
+  | `/hop/x` | the same, plus the logging callout on request and response headers | 58.8 ms | 205.3 ms | 277.1 ms |
+  | `/get` | load balancer → filter → 402 (no backend) | 55.3 ms | 210.3 ms | 400.3 ms |
+
+  The two callout messages add about **5 ms at the median**. The tail is not resolved:
+  the laptop's network varies by more than the hop costs (the path with the callout has
+  the lower p99). A p99 needs a client inside Google Cloud.
+
+**Not shown by this spike.** HTTPS at the load balancer's front (it listened on plain
+HTTP); a certificate the load balancer validates; more than one paid request, failure
+drills or load; more than one filter replica; a Radius Platform policy route; a
+global-external Gateway class.
+
+**Limits found for Google Cloud through GKE Gateway.**
+
+- The route key is per extension, not per route: one `metadata` map on each extension,
+  with at most 5 chains on a resource, each chosen by a CEL match on the request. It suits
+  one Platform project per host, or a few fixed prices, better than many priced routes.
+- No client address attribute, so per-client rules need `x-forwarded-for`.
+- A new or changed extension takes minutes to apply, and passes traffic unfiltered until
+  it does.
+- The hold is capped at 10 s, the same as the filter's Envoy `messageTimeout`.
+
+**Go / no-go for claim 8: go.** The load balancer can return the filter's 402 on the
+request and in place of a response, hold a response while a payment settles, and carry
+the route to the filter; and the filter ran behind it unchanged apart from the TLS and
+route flags. What Phase 3 adds is in the ROADMAP: an example configuration, a rerunnable
+paid request, and TLS done properly.

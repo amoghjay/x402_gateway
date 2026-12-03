@@ -186,15 +186,25 @@ func Handler() http.Handler {
 	return promhttp.HandlerFor(Registry, promhttp.HandlerOpts{Registry: Registry})
 }
 
-// Serve answers /metrics on addr until ctx is done. It returns once listening, so a bad
-// address fails the caller at startup rather than leaving the gate unobservable.
-func Serve(ctx context.Context, addr string, log *slog.Logger) error {
+// Endpoint is one more path Serve answers beside /metrics.
+type Endpoint struct {
+	Path    string
+	Handler http.Handler
+}
+
+// Serve answers /metrics, and any extra endpoints, on addr until ctx is done. It returns
+// once listening, so a bad address fails the caller at startup rather than leaving the
+// gate unobservable.
+func Serve(ctx context.Context, addr string, log *slog.Logger, extra ...Endpoint) error {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", Handler())
+	for _, e := range extra {
+		mux.Handle(e.Path, e.Handler)
+	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -22,7 +22,11 @@
 // host attaches, or from the request's host (see extproc.RouteSource).
 //
 // Prometheus metrics are served on a separate HTTP port, -metrics-addr (:9090), so a
-// scrape never shares a connection with Envoy's streams.
+// scrape never shares a connection with Envoy's streams. The same port answers /healthz
+// with the readiness above, for callers that cannot ask over gRPC.
+//
+// With -tls-cert and -tls-key the gRPC port serves TLS (see tls.go). Hosts such as Google
+// Cloud's load balancers require it on the hop to the filter.
 //
 // Without -redis the paid path is off and every priced request gets the 402 (the M3
 // shape), which is also the safe answer if the flag is dropped by mistake.
@@ -38,6 +42,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -69,6 +74,7 @@ type config struct {
 	listen, namespace, configMap, networks string
 	pricesDir, routeKeys, unpriced         string // pricesDir "" = the ConfigMap
 	routeFrom                              string // "" = xds
+	tlsCert, tlsKey                        string // both "" = plaintext gRPC
 	pricesPoll                             time.Duration
 	metricsAddr                            string // "" = no metrics listener
 	drain, delay                           time.Duration
@@ -85,7 +91,9 @@ func main() {
 	var c config
 	version := flag.Bool("version", false, "print the version and exit")
 	flag.StringVar(&c.listen, "listen", ":9002", "gRPC listen address (ext_proc and health)")
-	flag.StringVar(&c.metricsAddr, "metrics-addr", ":9090", "HTTP listen address for Prometheus metrics at /metrics; empty turns it off")
+	flag.StringVar(&c.metricsAddr, "metrics-addr", ":9090", "HTTP listen address for Prometheus metrics at /metrics and readiness at /healthz; empty turns both off")
+	flag.StringVar(&c.tlsCert, "tls-cert", "", "serve gRPC over TLS with this certificate (PEM file, with -tls-key); read once at startup. Unset, gRPC is plaintext")
+	flag.StringVar(&c.tlsKey, "tls-key", "", "the private key for -tls-cert (PEM file)")
 	flag.DurationVar(&c.drain, "drain", 20*time.Second, "how long to let in-flight streams finish on SIGTERM")
 	flag.DurationVar(&c.delay, "delay", 0, "drills only: hold each request this long before answering")
 	flag.StringVar(&c.namespace, "prices-namespace", os.Getenv("POD_NAMESPACE"), "namespace of the price-table ConfigMap (default $POD_NAMESPACE)")
@@ -137,6 +145,10 @@ func run(log *slog.Logger, c config) error {
 	if err != nil {
 		return err
 	}
+	serverOptions, err := c.serverOptions()
+	if err != nil {
+		return err
+	}
 	if c.rpcURL != "" && len(nets) != 1 {
 		return fmt.Errorf("-rpc-url names one endpoint, but %d networks are configured", len(nets))
 	}
@@ -158,9 +170,12 @@ func run(log *slog.Logger, c config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
+	// Readiness, for /healthz: the same answer as the gRPC health service's "readiness".
+	// A load balancer or a kubelet that cannot speak gRPC over TLS asks here instead.
+	ready := new(atomic.Bool)
 	metrics.SetBuildInfo(buildinfo.Version, "filter")
 	if c.metricsAddr != "" {
-		if err := metrics.Serve(ctx, c.metricsAddr, log); err != nil {
+		if err := metrics.Serve(ctx, c.metricsAddr, log, metrics.Endpoint{Path: "/healthz", Handler: healthz(ready)}); err != nil {
 			return fmt.Errorf("metrics listener: %w", err)
 		}
 	}
@@ -215,17 +230,17 @@ func run(log *slog.Logger, c config) error {
 	}
 	log.Info("Radius Platform compiled policies accepted", "schemas", policy.Schemas)
 
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(serverOptions...)
 	extprocv3.RegisterExternalProcessorServer(srv, server)
 	hs := health.NewServer() // "" (the whole server) reports SERVING from the start
 	hs.SetServingStatus(readinessService, healthpb.HealthCheckResponse_NOT_SERVING)
 	healthpb.RegisterHealthServer(srv, hs)
-	go readiness(ctx, log, hs, prices, redisClient)
+	go readiness(ctx, log, hs, ready, prices, redisClient)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(lis) }()
 	log.Info("listening", "addr", lis.Addr().String(), "prices", source, "routeFrom", routeFrom.String(), "routeKeys", keys.String(), "refuseUnpriced", refuseUnpriced, "networks", c.networks,
-		"redis", c.redis, "deadline", c.deadline.String(), "facilitatorVerify", c.facilitatorVerify)
+		"tls", c.tlsCert != "", "redis", c.redis, "deadline", c.deadline.String(), "facilitatorVerify", c.facilitatorVerify)
 	if c.delay > 0 {
 		log.Warn("drill mode: every request is held before it is answered", "delay", c.delay.String())
 	}
@@ -239,6 +254,7 @@ func run(log *slog.Logger, c config) error {
 	// SIGTERM: fail readiness so no new streams arrive, then let in-flight requests
 	// finish, up to the drain limit. Each open stream is a request paused inside Envoy.
 	log.Info("draining", "limit", c.drain.String())
+	ready.Store(false)
 	hs.Shutdown()
 	done := make(chan struct{})
 	go func() { srv.GracefulStop(); close(done) }()
@@ -353,7 +369,7 @@ func (c config) watchPrices(ctx context.Context, log *slog.Logger, nets []radius
 // readiness keeps the "readiness" health status in step with what the filter needs to
 // answer a request: the price table, and Redis when payments are on. It flips, and
 // logs, only on a change.
-func readiness(ctx context.Context, log *slog.Logger, hs *health.Server, prices *pricing.Store, redisClient *redis.Client) {
+func readiness(ctx context.Context, log *slog.Logger, hs *health.Server, flag *atomic.Bool, prices *pricing.Store, redisClient *redis.Client) {
 	select {
 	case <-prices.Loaded():
 	case <-ctx.Done():
@@ -371,6 +387,7 @@ func readiness(ctx context.Context, log *slog.Logger, hs *health.Server, prices 
 			return
 		}
 		ready = ok
+		flag.Store(ok)
 		if ok {
 			hs.SetServingStatus(readinessService, healthpb.HealthCheckResponse_SERVING)
 			log.Info("ready", "why", why)
