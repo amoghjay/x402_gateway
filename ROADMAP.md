@@ -13,7 +13,7 @@ not needed to cross that line is listed under [After v1.0](#after-v10) and waits
 
 ## What v1.0 means
 
-v1.0 is done when all seven of these are true, each shown by a test anyone can rerun:
+v1.0 is done when all eight of these are true, each shown by a test anyone can rerun:
 
 | # | Claim | Shown by |
 |---|---|---|
@@ -24,6 +24,7 @@ v1.0 is done when all seven of these are true, each shown by a test anyone can r
 | 5 | **It can be operated.** | Prometheus metrics for every decision and every settlement outcome, alert rules, and no payment headers in logs. |
 | 6 | **Its cost is measured.** | A load test with stated percentiles, and a side-by-side benchmark against single-container payment gateways on the same cluster, API, buyer and load. Raw results in the repo. |
 | 7 | **It has taken real money.** | A 7-day testnet soak with every correctness indicator at target, then a mainnet canary on one route. |
+| 8 | **It runs beyond Envoy.** | A Google Cloud load balancer calls the same filter and reaches a paid 200, with the response held until the payment settles. Conditional on the Phase 2 spike: if the load balancer cannot hold a response for the filter, this claim moves to *After v1.0* with the spike's write-up as its record. |
 
 **Correctness indicators** (a payment gate is judged on these before availability):
 
@@ -100,6 +101,16 @@ Everything a team needs to try it in ten minutes and run it without us.
   with an EIP-1271 or ERC-6492 signature today; then let those through to the
   facilitator's verification instead of refusing them.
 - **Load test.** Stated percentiles at a stated concurrency.
+- **Route identity beyond Envoy.** The filter finds a route's prices from Envoy's route
+  name today, and refuses without it. Other hosts of the same external-processing
+  protocol don't send that name, so the filter can also take the route from metadata the
+  host sends, or from the `Host` header where the proxy routes by host. It reads the
+  client address under either host's attribute name.
+- **Google Cloud load balancer spike.** Google Cloud's Application Load Balancers call
+  external services through the same protocol (Service Extensions). A time-boxed test
+  answers whether the callout can return a 402 on the request, return it on the response
+  while the payment settles, and hold a response for as long as a settlement takes, and
+  what the extra hop costs. The answers decide claim 8.
 
 **Exit test.** Someone who has not seen the repo installs it both ways from the README,
 pays with a reference client, and reads the latency of that request from a metric.
@@ -111,6 +122,9 @@ then the Helm chart (the rendered manifest stays).
 
 - Start the 7-day soak on the Phase 2 build. It runs alongside the rest of this phase.
 - TLS between Envoy and the filter.
+- Google Cloud load balancer support, if the Phase 2 spike passes: the filter behind a
+  Service Extensions callout on GKE Gateway, over TLS, with an example configuration and
+  a rerunnable paid request.
 - A reconciliation check: every payment the gate recorded against the transfers on chain.
 - The benchmark: this gate and single-container payment gateways on the same cluster,
   API, buyer and load. Added latency at p50 and p99, behaviour with two replicas, and
@@ -118,7 +132,8 @@ then the Helm chart (the rendered manifest stays).
 - Publish the results, the method and a recorded drill.
 
 **Exit test.** The soak ends with every correctness indicator at target and
-reconciliation at zero difference, and the benchmark can be rerun from the repo.
+reconciliation at zero difference, the benchmark can be rerun from the repo, and a paid
+request through a Google Cloud load balancer passes (unless the spike moved claim 8 out).
 
 **Cut first.** A third gateway in the benchmark (one comparison stays).
 
@@ -148,12 +163,12 @@ Ordered. Each item waits for its trigger, and none of them blocks v1.0.
 
 | Item | What it is | Trigger to start |
 |---|---|---|
-| GKE Gateway and Google Cloud load balancers | The same filter as a Service Extensions callout. Starts with a logging-only filter to learn how the route is identified and whether the callout can answer 402 and hold a response. | v1.0 tagged |
 | The fast lane | An opt-in mode where the gate submits the settlement itself while still holding the response. The settle step alone measured a median of 91 ms on Radius from GKE; end to end it is unbuilt. Needs keys in the cluster and a pool of them. | The benchmark shows the facilitator is most of a paid request's wait |
 | Permit2 paid live | A payment in the Platform's Permit2 option (SBC on Base Sepolia) through the facilitator-only path, and a filter killed mid-settle on that path. The buyer script with the reference client is in [`tools/drills/permit2-buyer`](tools/drills/permit2-buyer/); [why it has not run](docs/design/request-path-budget.md#policy-routes-against-the-production-platform-2026-11-23). | SBC on Base Sepolia for our buyer, `radius-cli` able to pay that option, or a seller asking for Permit2 |
 | Limits on unsettled money in `Async` mode | A per-payer and a per-route ceiling on money served but not yet settled, so the opt-in serve-first mode has a stated worst case. First, the in-flight sum must outlive a stalled settler: today its Redis key expires 30 s after the last reservation, so a settler down for longer lets the same balance be reserved again. `Sync`, the default, is not affected. | A seller asks for `Async` |
 | Facilitator failover | An ordered list of facilitators per option, with a cooldown after failures. | A facilitator outage during the soak, or a second mainnet facilitator in use |
-| kgateway | A second Envoy-based gateway through its own external-processing attachment. | GKE Gateway working, or a user asking |
+| kgateway | Another Envoy-based gateway through its own external-processing attachment. | Google Cloud working, or a user asking |
+| agentgateway | A proxy for agent traffic, not built on Envoy, that calls external-processing services. | Google Cloud working, or a user asking |
 | Browser payment page | A page where a person connects a wallet and pays, with a short-lived pass afterwards. Needs its own threat review. | A seller with human traffic |
 | Payment channels (`batch-settlement`) | Many requests settled as one transfer. [What it would take](docs/design/batch-settlement.md). | Per-request settlement cost or latency shown to block a real use |
 | Usage pricing (`upto`, `auth-capture`) | The final amount is known after the response. [What it would take](docs/design/auth-capture.md). | A seller whose price depends on the response |
@@ -164,7 +179,8 @@ Ordered. Each item waits for its trigger, and none of them blocks v1.0.
 ## Not planned
 
 - A hosted service or dashboard. Radius Platform is the control plane for policies.
-- Plugins for proxies that are not Envoy (Kong, NGINX, Traefik). Others maintain those.
+- Plugins for proxies that don't speak the external-processing protocol (Kong, NGINX,
+  Traefik). Others maintain those.
 - Running at CDN edges. A cluster filter does not run there; the fitting design, pay
   once and receive a signed token, stays a design note.
 - A contract of our own. The gate settles through facilitators and standard tokens.
