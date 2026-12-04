@@ -115,12 +115,29 @@ Where the time went, from the gate's own metrics (mean per call, both filter pod
 | request phase / held response | 211 / 664 ms | 482 / 1983 ms (settled) |
 
 Redis and the chain reads did not move between 5/s and 10/s; both facilitator calls did.
-**The ceiling is the facilitator, between 5 and 10 paid requests per second.** Its own
-reason, passed through on 15 refused settles: its calls to the public testnet RPC
-(`eth_getTransactionCount`, `eth_gasPrice`, `eth_getBlockByNumber`, `eth_chainId`) were
-answered **429 "Too many connections"**. So the facilitator's own RPC connection limit is
-the likely bottleneck behind it, not the chain: the same RPC answered the filter's reads in
-about 100 ms throughout.
+At 5/s the paid path held steady for the whole minute (p50 897, 881, 871 ms in each
+20 s third). At 10/s it failed from the first 10 s and never recovered, delivering about
+6.5 successful payments per second on average.
+
+**Why: the facilitator's access to the RPC, not the facilitator.** Its operators read its
+side of the same window (2026-12-04):
+- The facilitator called the public testnet RPC without an API key, so it shared the
+  anonymous rate limit (a gas-per-second budget per client; "Too many connections" is the
+  RPC's standard 429 text, not a connection cap). One facilitator replica took about three
+  of every four requests, used up its quota during the 10/s step, and logged 86 calls that
+  failed after all retries. Its RPC library retries a 429 after a 1 s wait up to three
+  times, so calls that did succeed still lost 1–3 s each, which fits p90 rising to 5–6 s.
+- The facilitator itself had headroom: CPU well under its limit, its database nearly idle.
+- Its settle errors in the step were 429s at simulation, at submit, and at the receipt
+  lookup. The last kind means sent but unconfirmed; those fit the 29 settles the gate
+  served after its 5.5 s budget because the chain showed the nonce used.
+- The filter's own reads to the same RPC were not throttled (about 100 ms throughout):
+  they count against the filter's quota, not the facilitator's.
+
+So about 6.5 settled payments/s is the ceiling of **a facilitator on keyless RPC access**.
+The facilitator's own limit is still unmeasured, and so is mainnet's. Some of the 503s are
+the gate giving up at its own budgets (2 s for `/verify`, 5.5 s for `/settle`); the
+facilitator may have answered those later.
 
 What the gate did with each failure at 10/s:
 
@@ -151,9 +168,10 @@ landed late, and the seller has a record to refund 0.000001 SBC from.
 
 ## Findings to act on
 
-1. **Facilitator throughput.** About 5 paid requests/s is what the shared testnet
-   facilitator sustained at under 1.1 s p99. Its RPC connections hit 429 at 10/s. Rerun
-   this same Job against the new facilitator when it is live, to compare.
+1. **Facilitator throughput.** 5 paid requests/s held at under 1.1 s p99; about 6.5/s
+   is the ceiling while the facilitator's RPC access is keyless. Rerun this Job once the
+   facilitator has a keyed RPC (or against its replacement) to find its own limit, with
+   paid steps above 10/s.
 2. **The gate echoes the facilitator's raw error text to the buyer.** The 15 refused
    settles returned the facilitator's message in the 402, including the RPC URL and the
    facilitator's own wallet addresses. The 402 should carry a bounded code (the metric
@@ -161,5 +179,9 @@ landed late, and the seller has a record to refund 0.000001 SBC from.
 3. **503 bodies carry no code**, so a client cannot tell `dependency_unavailable` from
    `settlement_unknown`. The gate's metrics can; the buyer cannot.
 4. **Filter 402 p99 at 200/s (22 ms).** Look at filter CPU before calling it a ceiling.
-5. **Not measured:** the paid path above 10/s, more filter replicas, a faster facilitator,
+5. **The filter is on keyless RPC too.** It reads balances and `authorizationState` from
+   the public endpoint with no key; at these rates its quota held, but a higher paid rate
+   could hit the same limit. Set `-rpc-url` (or `RADIUS_RPC_URL`, a keyed URL in a Secret)
+   before a larger run.
+6. **Not measured:** the paid path above 10/s, more filter replicas, a faster facilitator,
    and the Google Cloud load balancer path (Phase 3, claim 8).
