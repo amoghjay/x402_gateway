@@ -1,0 +1,40 @@
+# /anything/load on the demo httpbin, priced at 1 atomic unit (0.000001 SBC) so a whole
+# ramp costs a fraction of a cent. Same seller and capture mode as /anything/sync, so the
+# paid path under load is the one the drills tested.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: httpbin-load
+  namespace: demo
+spec:
+  parentRefs:
+    - name: x402
+      namespace: gateway
+      sectionName: http
+  hostnames:
+    - x402-22ade072.nip.io
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /anything/load
+      backendRefs:
+        - name: httpbin
+          port: 8080
+---
+apiVersion: x402.dev/v1alpha1
+kind: PaymentPolicy
+metadata:
+  name: httpbin-load
+  namespace: demo
+spec:
+  targetRef:
+    name: httpbin-load
+  network: testnet
+  price: "1" # atomic units: 0.000001 SBC
+  payTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4" # seller-testnet
+  captureMode: Sync
+  # Short, so x402-load check can read the chain's final answer 60 s after a run.
+  maxTimeoutSeconds: 60
+  description: "httpbin, load test route"
+  mimeType: application/json
