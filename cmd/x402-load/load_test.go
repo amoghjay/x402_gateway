@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,7 +90,10 @@ go_goroutines 12
 func TestPaidRun(t *testing.T) {
 	seller := "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4"
 	req := radius.Testnet.ExactRequirements("1", seller, 60)
-	var paid atomic.Int64
+	var (
+		paid atomic.Int64
+		mu   sync.Mutex
+	)
 	nonces := map[string]bool{}
 	payers := map[string]bool{}
 	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +114,8 @@ func TestPaidRun(t *testing.T) {
 			return
 		}
 		p, _ := pp.EIP3009()
+		mu.Lock()
+		defer mu.Unlock()
 		if nonces[p.Authorization.Nonce] {
 			http.Error(w, "replay", http.StatusConflict)
 			return
@@ -128,7 +134,7 @@ func TestPaidRun(t *testing.T) {
 		}
 	}
 	f := newLoadFlags("run")
-	if err := f.fs.Parse([]string{"-class", "paid", "-url", gate.URL + "/x", "-host", "gate.example", "-keys", dir, "-max-inflight", "1"}); err != nil {
+	if err := f.fs.Parse([]string{"-class", "paid", "-url", gate.URL + "/x", "-host", "gate.example", "-keys", dir, "-max-inflight", "10"}); err != nil {
 		t.Fatal(err)
 	}
 	l, err := f.loader(context.Background())
@@ -138,7 +144,9 @@ func TestPaidRun(t *testing.T) {
 	var out strings.Builder
 	l.out = json.NewEncoder(&out)
 	recs, dropped := l.step(context.Background(), 50, 200*time.Millisecond)
-	if len(recs)+dropped != 10 || paid.Load() != int64(len(recs)) {
+	// Enough room in flight that a slow CI runner drops nothing: round-robin then uses
+	// every key.
+	if len(recs) != 10 || dropped != 0 || paid.Load() != 10 {
 		t.Fatalf("sent %d dropped %d paid %d", len(recs), dropped, paid.Load())
 	}
 	if len(payers) != 3 {
