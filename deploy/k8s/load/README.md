@@ -5,8 +5,8 @@ paid request against the chain afterwards. Method and results:
 [docs/design/load-test.md](../../../docs/design/load-test.md).
 
 **It spends testnet SBC and loads the shared Radius testnet facilitator.** At the route's
-price of 1 atomic unit, the default paid ramp (5, 10, 20, 40, 80 requests/s, 60 s each,
-about 9,300 payments) costs about 0.0093 SBC, and a 5 min soak at 20/s another 0.006.
+price of 1 atomic unit, the default paid ramp (5, 10, 15, 20, 30 requests/s, 60 s each,
+about 4,800 payments) costs about 0.0048 SBC, and a 5 min soak at 20/s another 0.006.
 Every paid request is one `/verify` and one `/settle` at the facilitator, which pays each
 settle's gas, so tell its operators before a run and agree the top step with them.
 

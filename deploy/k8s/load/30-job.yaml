@@ -44,10 +44,12 @@ spec:
               value: "10,25,50,100,200,400,800"
             - name: FILTER_STEP
               value: 30s
-            # Paid: tell the facilitator team before a run (README). Run 1 stopped at
-            # 10/s on the facilitator's keyless RPC; run 2 goes to 80/s on its keyed one.
+            # Paid: agree the top step with the facilitator team before a run (README).
+            # Run 1 stopped at 10/s on the facilitator's keyless RPC. Run 2 stops at 30/s,
+            # their limit: past its capacity a facilitator replica fails its health checks
+            # and restarts, cutting off settles in progress.
             - name: PAID_STEPS
-              value: "5,10,20,40,80"
+              value: "5,10,15,20,30"
             - name: PAID_STEP
               value: 60s
             # soak = one long paid step at SOAK_RATE: the highest clean paid step of the
