@@ -5,10 +5,10 @@ paid request against the chain afterwards. Method and results:
 [docs/design/load-test.md](../../../docs/design/load-test.md).
 
 **It spends testnet SBC and loads the shared Radius testnet facilitator.** At the route's
-price of 1 atomic unit, the default paid ramp (1, 2, 5, 10, 20 requests/s, 60 s each,
-about 2,300 payments) costs about 0.0023 SBC. Every paid request is one `/verify` and one
-`/settle` at the facilitator, so tell its operators before a run and keep the paid steps at
-or under 20/s unless they agree to more.
+price of 1 atomic unit, the default paid ramp (5, 10, 20, 40, 80 requests/s, 60 s each,
+about 9,300 payments) costs about 0.0093 SBC, and a 5 min soak at 20/s another 0.006.
+Every paid request is one `/verify` and one `/settle` at the facilitator, which pays each
+settle's gas, so tell its operators before a run and agree the top step with them.
 
 ## Steps
 
@@ -39,6 +39,10 @@ or under 20/s unless they agree to more.
    The first minute or two is `git clone` and `go build`. Each ramp stops after a step with
    more than 1 % errors or a p99 above 5 s.
 
+   To see whether the highest clean paid rate holds, run it once more as a soak: delete
+   the Job, set `PHASES=soak` and `SOAK_RATE` to that step's rate, apply, and save the log
+   as a second file.
+
 4. Check the chain's view of every paid request. It waits until the last authorization has
    expired (60 s on this route), so nothing can still settle it:
 
@@ -66,6 +70,7 @@ achieved rate, dropped) and a `metrics` line: what the filter pods counted in th
 `x402_filter_phase_duration_seconds` and `x402_dependency_duration_seconds` as count and
 mean per series. The dependency means split a paid request's time between Redis, the RPC
 (`authorizationState`, `balanceOf`) and the facilitator (`verify`, `settle`).
+`filter_cpu_cores` is the CPU all filter pods used together during the step, in cores.
 
 ```sh
 grep '"summary"' load.jsonl | jq -c '{class, step, achieved_per_s, error_pct, p50_ms, p99_ms}'

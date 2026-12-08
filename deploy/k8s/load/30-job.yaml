@@ -41,14 +41,21 @@ spec:
             # plain = /anything/free (no filter on it: the Envoy-only baseline);
             # unpaid = 402s from the filter, no dependency called.
             - name: FILTER_STEPS
-              value: "10,25,50,100,200"
+              value: "10,25,50,100,200,400,800"
             - name: FILTER_STEP
               value: 30s
-            # Paid: capped at 20/s until the facilitator team agrees to more (L25).
+            # Paid: tell the facilitator team before a run (README). Run 1 stopped at
+            # 10/s on the facilitator's keyless RPC; run 2 goes to 80/s on its keyed one.
             - name: PAID_STEPS
-              value: "1,2,5,10,20"
+              value: "5,10,20,40,80"
             - name: PAID_STEP
               value: 60s
+            # soak = one long paid step at SOAK_RATE: the highest clean paid step of the
+            # ramp, run on its own afterwards (PHASES=soak) to see whether the rate holds.
+            - name: SOAK_RATE
+              value: "20"
+            - name: SOAK_STEP
+              value: 5m
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -61,6 +68,7 @@ spec:
                   plain)  /x402-load ramp -class plain  -url "$GATEWAY/anything/free" -steps "$FILTER_STEPS" -step "$FILTER_STEP" $common ;;
                   unpaid) /x402-load ramp -class unpaid -url "$GATEWAY/anything/load" -steps "$FILTER_STEPS" -step "$FILTER_STEP" $common ;;
                   paid)   /x402-load ramp -class paid   -url "$GATEWAY/anything/load" -steps "$PAID_STEPS" -step "$PAID_STEP" -keys /keys $common ;;
+                  soak)   /x402-load ramp -class paid   -url "$GATEWAY/anything/load" -steps "$SOAK_RATE"  -step "$SOAK_STEP" -keys /keys $common ;;
                 esac
               done
           volumeMounts:

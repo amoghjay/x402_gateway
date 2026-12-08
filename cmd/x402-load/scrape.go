@@ -18,6 +18,7 @@ var scraped = []string{
 	"x402_filter_phase_duration_seconds_sum", "x402_filter_phase_duration_seconds_count",
 	"x402_dependency_duration_seconds_sum", "x402_dependency_duration_seconds_count",
 	"x402_balance_reads_total",
+	"process_cpu_seconds_total", // summed over the pods: CPU the filter used, as cores per step
 }
 
 // scrape reads /metrics from every address hostport resolves to and sums each series
@@ -35,7 +36,7 @@ func scrape(ctx context.Context, hostport string) map[string]float64 {
 		return nil
 	}
 	c := &http.Client{Timeout: 5 * time.Second}
-	sums := map[string]float64{"pods": 0}
+	sums := map[string]float64{"pods": 0, "at": float64(time.Now().UnixNano()) / 1e9}
 	for _, a := range addrs {
 		resp, err := c.Get("http://" + net.JoinHostPort(a, port) + "/metrics")
 		if err != nil {
@@ -83,6 +84,7 @@ type metricsDelta struct {
 	Metrics  bool                 `json:"metrics"`
 	Step     float64              `json:"step"`
 	Pods     float64              `json:"pods"`
+	CPUCores float64              `json:"filter_cpu_cores,omitempty"` // all filter pods together, between the scrapes
 	Counters map[string]float64   `json:"counters"`
 	Timings  map[string]histDelta `json:"timings"` // series without _sum/_count → count, mean
 }
@@ -95,7 +97,7 @@ type histDelta struct {
 func delta(step float64, before, after map[string]float64) metricsDelta {
 	d := metricsDelta{Metrics: true, Step: step, Pods: after["pods"], Counters: map[string]float64{}, Timings: map[string]histDelta{}}
 	for k, v := range after {
-		if k == "pods" {
+		if k == "pods" || k == "at" {
 			continue
 		}
 		dv := v - before[k]
@@ -116,6 +118,9 @@ func delta(step float64, before, after map[string]float64) metricsDelta {
 		default:
 			d.Counters[k] = dv
 		}
+	}
+	if wall := after["at"] - before["at"]; wall > 0 {
+		d.CPUCores = round(d.Counters["process_cpu_seconds_total"] / wall)
 	}
 	return d
 }

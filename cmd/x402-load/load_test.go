@@ -62,17 +62,24 @@ func TestSummarize(t *testing.T) {
 
 func TestDelta(t *testing.T) {
 	text := func(decisions, count, sum string) map[string]float64 {
-		m := map[string]float64{"pods": 1}
+		m := map[string]float64{"pods": 1, "at": 100}
 		parseMetrics(strings.NewReader(`# HELP x
 x402_filter_decisions_total{decision="settled",phase="response",reason="",route="r"} `+decisions+`
 x402_filter_phase_duration_seconds_bucket{decision="settled",phase="response",route="r",le="1"} 9
 x402_filter_phase_duration_seconds_sum{decision="settled",phase="response",route="r"} `+sum+`
 x402_filter_phase_duration_seconds_count{decision="settled",phase="response",route="r"} `+count+`
 go_goroutines 12
+process_cpu_seconds_total 3
 `), m)
 		return m
 	}
-	d := delta(5, text("2", "2", "1.2"), text("12", "12", "7.2"))
+	after := text("12", "12", "7.2")
+	after["at"] = 110                        // 10 s later
+	after["process_cpu_seconds_total"] = 4.5 // 1.5 CPU seconds in 10 s
+	d := delta(5, text("2", "2", "1.2"), after)
+	if d.CPUCores != 0.15 {
+		t.Errorf("cpu cores %v, want 0.15", d.CPUCores)
+	}
 	if d.Counters[`x402_filter_decisions_total{decision="settled",phase="response",reason="",route="r"}`] != 10 {
 		t.Errorf("counters %v", d.Counters)
 	}
@@ -80,7 +87,7 @@ go_goroutines 12
 	if h.Count != 10 || h.MeanMs != 600 {
 		t.Errorf("timings %v", d.Timings)
 	}
-	if len(d.Counters) != 1 || len(d.Timings) != 1 {
+	if len(d.Counters) != 2 || len(d.Timings) != 1 {
 		t.Errorf("unwanted series: %v %v", d.Counters, d.Timings)
 	}
 }
