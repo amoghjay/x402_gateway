@@ -1,0 +1,6 @@
+# The load test: a route priced at one atomic unit, and a Job that drives the gate from
+# inside the cluster with x402-load. Steps and costs in README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: x402-load
