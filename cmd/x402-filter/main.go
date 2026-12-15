@@ -56,13 +56,13 @@ import (
 
 	"github.com/amoghjay/x402_gateway/internal/balance"
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/counter"
 	"github.com/amoghjay/x402_gateway/internal/extproc"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	"github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 )
@@ -103,10 +103,10 @@ func main() {
 	flag.StringVar(&c.routeKeys, "route-keys", "", "how Envoy route names map to table keys: httproute (Envoy Gateway's names) or name (the route name itself); default httproute with the ConfigMap, name with -prices-dir")
 	flag.StringVar(&c.routeFrom, "route-from", "xds", "where a request's route is read from: xds (Envoy's xds.route_name attribute), metadata (the string field \"route\" in the ext_proc metadata_context, set by the proxy), or host (the request's host, lower-cased, without the port; only where the proxy routes by host too, since the client sets it). metadata and host need -prices-dir; host refuses unpriced routes")
 	flag.StringVar(&c.unpriced, "unpriced", "", "a route missing from the table: serve (free) or refuse (503); default serve with the ConfigMap, refuse with -prices-dir")
-	flag.StringVar(&c.networks, "networks", "testnet", "comma-separated networks routes may charge on (testnet, mainnet)")
+	flag.StringVar(&c.networks, "networks", chain.BaseSepolia.Name, "comma-separated networks routes may charge on")
 	flag.StringVar(&c.redis, "redis", "", "Redis address for the replay guard, in-flight sums, balance cache and settle stream; empty = payments off, every priced request gets the 402")
-	flag.StringVar(&c.rpcURL, "rpc-url", os.Getenv("RADIUS_RPC_URL"), "JSON-RPC URL for balance reads (default $RADIUS_RPC_URL, then the network's public endpoint); a keyed URL is a secret and is never logged")
-	flag.StringVar(&c.facilitatorURL, "facilitator-url", os.Getenv("X402_FACILITATOR_URL"), "x402 facilitator base URL for Sync routes (default $X402_FACILITATOR_URL, then the network's); with several networks, name=URL pairs separated by commas, e.g. testnet=http://f:8080")
+	flag.StringVar(&c.rpcURL, "rpc-url", os.Getenv("X402_RPC_URL"), "JSON-RPC URL for balance reads (default $X402_RPC_URL, then the network's public endpoint); a keyed URL is a secret and is never logged")
+	flag.StringVar(&c.facilitatorURL, "facilitator-url", os.Getenv("X402_FACILITATOR_URL"), "x402 facilitator base URL for Sync routes (default $X402_FACILITATOR_URL, then the network's); with several networks, name=URL pairs separated by commas, e.g. base-sepolia=http://f:8080")
 	flag.DurationVar(&c.settleTimeout, "settle-timeout", extproc.DefaultSettleTimeout, "Sync routes: how long a response is held for the facilitator's /settle; with the chain reads it must stay under the route's Envoy messageTimeout")
 	flag.BoolVar(&c.facilitatorVerify, "facilitator-verify", true, "Sync routes: also ask the facilitator's /verify on the request (the gate standard requires it; one facilitator round trip before the backend is called)")
 	flag.DurationVar(&c.verifyTimeout, "verify-timeout", extproc.DefaultVerifyTimeout, "Sync routes: limit for the facilitator's /verify on the request")
@@ -190,17 +190,17 @@ func run(log *slog.Logger, c config) error {
 	var redisClient *redis.Client
 	if c.redis != "" {
 		redisClient = rdb.RequestPath(c.redis)
-		httpClient := radius.NewHTTPClient()
-		facilitatorHTTP := radius.NewFacilitatorHTTPClient()
+		httpClient := chain.NewHTTPClient()
+		facilitatorHTTP := chain.NewFacilitatorHTTPClient()
 		balances := map[string]*balance.Cache{}
 		facs := map[string]*facilitator.Client{}
-		rpcs := map[string]*radius.RPC{}
+		rpcs := map[string]*chain.RPC{}
 		for _, p := range nets {
 			url := p.RPC
 			if c.rpcURL != "" {
 				url = c.rpcURL
 			}
-			rpc := &radius.RPC{URL: url, HTTP: httpClient}
+			rpc := &chain.RPC{URL: url, HTTP: httpClient}
 			go rpc.KeepWarm(ctx, c.keepalive, log.With("network", p.Name))
 			balances[p.Network()] = &balance.Cache{
 				Redis: redisClient, RPC: rpc, Token: p.TokenAddress(), Log: log,
@@ -267,10 +267,10 @@ func run(log *slog.Logger, c config) error {
 }
 
 // parseNetworks reads -networks: profile names, comma-separated.
-func parseNetworks(v string) ([]radius.Profile, error) {
-	var nets []radius.Profile
+func parseNetworks(v string) ([]chain.Profile, error) {
+	var nets []chain.Profile
 	for _, n := range strings.Split(v, ",") {
-		p, err := radius.Lookup(strings.TrimSpace(n))
+		p, err := chain.Lookup(strings.TrimSpace(n))
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +341,7 @@ func (c config) resolve() (pricing.KeyStyle, extproc.RouteSource, bool, error) {
 
 // watchPrices starts keeping prices in step with the table's source, and names it for the
 // log: the directory, with no Kubernetes; or the ConfigMap, through the API server.
-func (c config) watchPrices(ctx context.Context, log *slog.Logger, nets []radius.Profile, keys pricing.KeyStyle, prices *pricing.Store) (string, error) {
+func (c config) watchPrices(ctx context.Context, log *slog.Logger, nets []chain.Profile, keys pricing.KeyStyle, prices *pricing.Store) (string, error) {
 	if c.pricesDir != "" {
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP)
@@ -410,10 +410,10 @@ func readiness(ctx context.Context, log *slog.Logger, hs *health.Server, flag *a
 }
 
 // facilitatorURLs reads -facilitator-url: one bare URL when one network is configured,
-// or name=URL pairs that override only the networks they name (a drill points Radius
-// testnet at a slow proxy while Base Sepolia keeps its own facilitator). A name that is
+// or name=URL pairs that override only the networks they name (a drill points one
+// network at a slow proxy while the others keep their own facilitator). A name that is
 // not a configured network is an error, so a typo cannot leave the default in place.
-func facilitatorURLs(v string, nets []radius.Profile) (map[string]string, error) {
+func facilitatorURLs(v string, nets []chain.Profile) (map[string]string, error) {
 	out := map[string]string{}
 	if v == "" {
 		return out, nil
@@ -428,7 +428,7 @@ func facilitatorURLs(v string, nets []radius.Profile) (map[string]string, error)
 			out[nets[0].Name] = part
 			continue
 		}
-		if !slices.ContainsFunc(nets, func(p radius.Profile) bool { return p.Name == name }) {
+		if !slices.ContainsFunc(nets, func(p chain.Profile) bool { return p.Name == name }) {
 			return nil, fmt.Errorf("-facilitator-url: %q is not one of the configured networks", name)
 		}
 		if _, dup := out[name]; dup {

@@ -33,8 +33,8 @@ import (
 // so only a facilitator that settles a repeat can let it through), no held-payment record
 // (a filter killed mid-settle leaves no trace for the settler), and no second try on a
 // passing refusal (safe only with a chain read). The claim is a stated deviation from §6.2,
-// as on the EIP-3009 path: the Radius testnet facilitator answers a repeated /settle with
-// success.
+// as on the EIP-3009 path: a facilitator we ran against answered a repeated /settle with
+// success (see charge.go).
 
 // remotePayment is a payment accepted on the facilitator-only path.
 type remotePayment struct {

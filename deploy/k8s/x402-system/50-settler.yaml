@@ -1,5 +1,5 @@
 # The settler (cmd/x402-settler): drains the settle stream the filter captures into and
-# settles each payment through the Radius facilitator, after the response has gone out.
+# settles each payment through the facilitator, after the response has gone out.
 # The only process that talks to the facilitator. No Kubernetes API access: it needs
 # only Redis, the facilitator and the RPC, so it has a ServiceAccount with no bindings
 # and no token mounted.
@@ -47,14 +47,14 @@ spec:
             - -redis=redis.x402-system.svc:6379
             # Every network a route charges on: the settler also resolves the filter's
             # held Sync payments, and reads the chain of each one.
-            - -networks=testnet,base-sepolia
+            - -networks=base-sepolia
           env:
             # The consumer name in the group: the pod's, so a claimed job's log says who.
             - name: POD_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            # A keyed RPC URL would come from a Secret here (RADIUS_RPC_URL); keyless
+            # A keyed RPC URL would come from a Secret here (X402_RPC_URL); keyless
             # for now, so the network's public endpoint is used.
             - name: GOMEMLIMIT
               value: 48MiB

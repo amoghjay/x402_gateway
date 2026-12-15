@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
@@ -96,7 +96,7 @@ process_cpu_seconds_total 3
 // fresh nonce per request, rotate keys, and record what check needs.
 func TestPaidRun(t *testing.T) {
 	seller := "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4"
-	req := radius.Testnet.ExactRequirements("1", seller, 60)
+	req := chain.BaseSepolia.ExactRequirements("1", seller, 60)
 	var (
 		paid atomic.Int64
 		mu   sync.Mutex
@@ -171,7 +171,7 @@ func TestPaidRun(t *testing.T) {
 
 func TestGateReason(t *testing.T) {
 	pr := func(msg string) *http.Response {
-		h, _ := x402.PaymentRequired{X402Version: x402.Version, Error: msg, Accepts: []x402.Requirements{radius.Testnet.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 60)}}.Encode()
+		h, _ := x402.PaymentRequired{X402Version: x402.Version, Error: msg, Accepts: []x402.Requirements{chain.BaseSepolia.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 60)}}.Encode()
 		hd := http.Header{}
 		hd.Set(x402.HeaderPaymentRequired, h)
 		return &http.Response{Header: hd}
@@ -181,7 +181,7 @@ func TestGateReason(t *testing.T) {
 		body string
 		want string
 	}{
-		{pr("Payment required: 0.001 SBC on Radius testnet. Pay with: …"), "", "payment_required"},
+		{pr("Payment required: 0.001 USDC on Base Sepolia. Pay with any x402 v2 client (exact, EIP-3009)."), "", "payment_required"},
 		{pr("payment_already_used: payment refused. Payment required: …"), "", "payment_already_used"},
 		{&http.Response{Header: http.Header{}}, `{"code":"settlement_unknown"}`, "settlement_unknown"},
 		{&http.Response{Header: http.Header{}}, `not json`, ""},

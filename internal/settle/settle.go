@@ -28,10 +28,10 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
@@ -67,7 +67,7 @@ const (
 type Settler struct {
 	Redis        *redis.Client
 	Facilitators map[string]*facilitator.Client // by CAIP-2 network
-	RPCs         map[string]*radius.RPC         // by CAIP-2 network, for authorizationState
+	RPCs         map[string]*chain.RPC          // by CAIP-2 network, for authorizationState
 	Reserve      *reserve.Store
 	Log          *slog.Logger
 	Consumer     string // this replica's name in the group (the pod name)
@@ -262,8 +262,8 @@ func (s *Settler) handle(ctx context.Context, msg redis.XMessage) {
 }
 
 // usedOnChain reads authorizationState for the job's payer and nonce.
-func (s *Settler) usedOnChain(ctx context.Context, rpc *radius.RPC, network string, pp x402.PaymentPayload) (bool, error) {
-	prof, err := radius.ByNetwork(network)
+func (s *Settler) usedOnChain(ctx context.Context, rpc *chain.RPC, network string, pp x402.PaymentPayload) (bool, error) {
+	prof, err := chain.ByNetwork(network)
 	if err != nil {
 		return false, err
 	}
@@ -354,7 +354,7 @@ func (s *Settler) txURL(network, tx string) string {
 	if tx == "" {
 		return ""
 	}
-	p, err := radius.ByNetwork(network)
+	p, err := chain.ByNetwork(network)
 	if err != nil {
 		return ""
 	}

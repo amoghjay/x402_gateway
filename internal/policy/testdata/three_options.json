@@ -75,20 +75,6 @@
         "accepts": [
           {
             "amount": "1000",
-            "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
-            "decimals": 6,
-            "extra": {
-              "assetTransferMethod": "eip3009",
-              "name": "Stable Coin",
-              "version": "1"
-            },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
-            "network": "eip155:72344",
-            "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
-            "scheme": "exact"
-          },
-          {
-            "amount": "1000",
             "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "decimals": 6,
             "extra": {
@@ -96,21 +82,35 @@
               "name": "USDC",
               "version": "2"
             },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
+            "facilitator": "https://facilitator.example",
             "network": "eip155:84532",
             "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
             "scheme": "exact"
           },
           {
             "amount": "1000",
-            "asset": "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16",
+            "asset": "0x1111111111111111111111111111111111111111",
+            "decimals": 6,
+            "extra": {
+              "assetTransferMethod": "eip3009",
+              "name": "Other USD",
+              "version": "1"
+            },
+            "facilitator": "https://facilitator.example",
+            "network": "eip155:99999",
+            "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+            "scheme": "exact"
+          },
+          {
+            "amount": "1000",
+            "asset": "0x2222222222222222222222222222222222222222",
             "decimals": 6,
             "extra": {
               "assetTransferMethod": "permit2",
-              "name": "Stable Coin",
+              "name": "Third USD",
               "version": "1"
             },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
+            "facilitator": "https://facilitator.example",
             "network": "eip155:84532",
             "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
             "scheme": "exact"
@@ -142,15 +142,15 @@
         "accepts": [
           {
             "amount": "1000",
-            "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "decimals": 6,
             "extra": {
               "assetTransferMethod": "eip3009",
-              "name": "Stable Coin",
-              "version": "1"
+              "name": "USDC",
+              "version": "2"
             },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
-            "network": "eip155:72344",
+            "facilitator": "https://facilitator.example",
+            "network": "eip155:84532",
             "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
             "scheme": "exact",
             "futureField": {
@@ -159,28 +159,28 @@
           },
           {
             "amount": "1000",
-            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "asset": "0x1111111111111111111111111111111111111111",
             "decimals": 6,
             "extra": {
               "assetTransferMethod": "eip3009",
-              "name": "USDC",
-              "version": "2"
+              "name": "Other USD",
+              "version": "1"
             },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
-            "network": "eip155:84532",
+            "facilitator": "https://facilitator.example",
+            "network": "eip155:99999",
             "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
             "scheme": "exact"
           },
           {
             "amount": "1000",
-            "asset": "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16",
+            "asset": "0x2222222222222222222222222222222222222222",
             "decimals": 6,
             "extra": {
               "assetTransferMethod": "permit2",
-              "name": "Stable Coin",
+              "name": "Third USD",
               "version": "1"
             },
-            "facilitator": "https://facilitator.testnet.radiustech.xyz",
+            "facilitator": "https://facilitator.example",
             "network": "eip155:84532",
             "pay_to": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
             "scheme": "exact"

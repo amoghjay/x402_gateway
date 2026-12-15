@@ -24,8 +24,8 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
 
@@ -45,12 +45,12 @@ type Reconciler struct {
 	Scheme *runtime.Scheme
 	Log    *slog.Logger
 
-	Filter          Backend          // the filter's Service
-	PricesNamespace string           // where the price-table ConfigMap and the grant live
-	PricesName      string           // the ConfigMap the filter watches
-	GrantName       string           // the ReferenceGrant in PricesNamespace
-	Networks        []radius.Profile // networks a policy may charge on
-	Poller          *Poller          // reads Radius Platform projects; nil disables spec.platform
+	Filter          Backend         // the filter's Service
+	PricesNamespace string          // where the price-table ConfigMap and the grant live
+	PricesName      string          // the ConfigMap the filter watches
+	GrantName       string          // the ReferenceGrant in PricesNamespace
+	Networks        []chain.Profile // networks a policy may charge on
+	Poller          *Poller         // reads Radius Platform projects; nil disables spec.platform
 }
 
 // SetupWithManager registers the index and the three watches: the policies themselves,

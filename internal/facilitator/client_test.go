@@ -8,12 +8,12 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/metrics/metricstest"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-var req = radius.Testnet.ExactRequirements("1000", "0x209693Bc6afc0C5328bA36FaF03C514EF312287C", 300)
+var req = chain.BaseSepolia.ExactRequirements("1000", "0x209693Bc6afc0C5328bA36FaF03C514EF312287C", 300)
 
 // echo is a facilitator that checks the request body and answers with out.
 func echo(t *testing.T, path string, status int, out string) *Client {
@@ -49,14 +49,14 @@ func TestVerify(t *testing.T) {
 func TestSettle(t *testing.T) {
 	// A 4xx with the spec's JSON body is a definite refusal: the body is decoded for the
 	// reason, and the Status says the settler need not retry.
-	c := echo(t, "/settle", http.StatusBadRequest, `{"success":false,"errorReason":"invalid_transaction_state","txHash":"0xfeed","network":"eip155:72344"}`)
+	c := echo(t, "/settle", http.StatusBadRequest, `{"success":false,"errorReason":"invalid_transaction_state","txHash":"0xfeed","network":"eip155:84532"}`)
 	got, err := c.Settle(t.Context(), pp, req)
 	var st *Status
 	if !errors.As(err, &st) || !st.Definite() || got.Success || got.ErrorReason != x402.ReasonTransactionState || got.Transaction != "0xfeed" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	// A 2xx with success: false is still a definite answer the caller reads from the body.
-	c = echo(t, "/settle", http.StatusOK, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:72344"}`)
+	c = echo(t, "/settle", http.StatusOK, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532"}`)
 	if got, err := c.Settle(t.Context(), pp, req); err != nil || got.Success || got.ErrorReason != x402.ReasonInsufficientFunds {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -76,11 +76,11 @@ func TestSupported(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/supported" {
 			t.Errorf("%s %s", r.Method, r.URL.Path)
 		}
-		_, _ = rw.Write([]byte(`{"kinds":[{"x402Version":2,"scheme":"exact","network":"eip155:72344","asset":"` + radius.SBC + `","extra":{"assetTransferMethod":"eip3009"}}],"extensions":[],"signers":{}}`))
+		_, _ = rw.Write([]byte(`{"kinds":[{"x402Version":2,"scheme":"exact","network":"eip155:84532","asset":"` + chain.BaseSepolia.Token.Address + `","extra":{"assetTransferMethod":"eip3009"}}],"extensions":[],"signers":{}}`))
 	}))
 	defer srv.Close()
 	got, err := (&Client{URL: srv.URL}).Supported(t.Context())
-	if err != nil || len(got.Kinds) != 1 || got.Kinds[0].Network != radius.Testnet.Network() || got.Kinds[0].Extra.AssetTransferMethod != x402.TransferEIP3009 {
+	if err != nil || len(got.Kinds) != 1 || got.Kinds[0].Network != chain.BaseSepolia.Network() || got.Kinds[0].Extra.AssetTransferMethod != x402.TransferEIP3009 {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

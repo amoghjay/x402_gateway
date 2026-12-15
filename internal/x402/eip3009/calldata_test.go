@@ -9,7 +9,7 @@ import (
 )
 
 func TestSelectors(t *testing.T) {
-	// Both selectors as seen in live SBC transactions and the 2026-11-07 eth_call probe.
+	// Both selectors as seen in live EIP-3009 token transactions and the 2026-11-07 eth_call probe.
 	if got := hex.EncodeToString(transferSelector); got != "e3ee160e" {
 		t.Errorf("transferWithAuthorization selector %s", got)
 	}
@@ -49,7 +49,7 @@ func TestTransferCalldataLayout(t *testing.T) {
 
 func TestCancelRoundTrip(t *testing.T) {
 	key, _ := evm.ParsePrivateKey("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d")
-	d := Domain{Name: "Stable Coin", Version: "1", ChainID: 72344}
+	d := Domain{Name: "USDC", Version: "2", ChainID: 84532}
 	var nonce [32]byte
 	nonce[0] = 1
 	sig := key.Sign(CancelDigest(d, key.Address(), nonce))

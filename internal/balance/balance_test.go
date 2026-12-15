@@ -18,8 +18,8 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 )
 
@@ -69,8 +69,8 @@ func setup(t *testing.T, balance int64) *fixture {
 	t.Cleanup(func() { _ = client.Close() })
 	c := &Cache{
 		Redis: client,
-		RPC:   &radius.RPC{URL: n.srv.URL, HTTP: n.srv.Client()},
-		Token: radius.SBCAddress,
+		RPC:   &chain.RPC{URL: n.srv.URL, HTTP: n.srv.Client()},
+		Token: chain.BaseSepolia.TokenAddress(),
 		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return &fixture{t: t, redis: mr, node: n, cache: c}

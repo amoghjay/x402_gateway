@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
@@ -34,7 +34,7 @@ func entry(t *testing.T, mutate func(*pricing.Route)) *pricing.Entry {
 		tbl.Routes["httproute/demo/httpbin"] = r
 		b, _ = json.Marshal(tbl)
 	}
-	p, err := pricing.Parse(b, radius.Testnet, radius.Mainnet, radius.BaseSepolia)
+	p, err := pricing.Parse(b, chain.BaseSepolia, otherNet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,15 +42,28 @@ func entry(t *testing.T, mutate func(*pricing.Route)) *pricing.Entry {
 	return e
 }
 
-// cli is what radius-cli sends: no Accept of its own (Node's default).
-var cli = Request{Method: http.MethodGet, URL: url, Accept: "*/*"}
+// api is what curl and most HTTP libraries send: a wildcard, no Accept of their own.
+var api = Request{Method: http.MethodGet, URL: url, Accept: "*/*"}
 
 // browser is Safari's Accept for a page.
 var browser = Request{Method: http.MethodGet, URL: url, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
 
 var agent = Request{Method: http.MethodGet, URL: url, Accept: "text/markdown, */*;q=0.5"}
 
-const payCommand = "radius-cli --network testnet wallet pay get '" + url + "' --threshold 0.001"
+// What every 402 says about paying Base Sepolia's USDC by EIP-3009.
+const (
+	errorLine = "Payment required: 0.001 USDC on Base Sepolia. Pay with any x402 v2 client (exact, EIP-3009)."
+	fundStep  = "# the paying wallet needs 0.001 USDC on Base Sepolia"
+	payStep   = "# any x402 v2 client: sign the exact (EIP-3009) terms and retry with a PAYMENT-SIGNATURE header"
+	payWith   = "an x402 v2 client that supports EIP-3009, e.g. @x402/fetch"
+)
+
+// otherNet is a second network for the tests that need one beside Base Sepolia. It is
+// made up: a mainnet whose token has its own address and EIP-712 domain.
+var otherNet = chain.Profile{
+	Name: "othernet", Display: "Other net", Chain: "Other", ChainID: 99999, Docs: "https://othernet.example/docs",
+	Token: chain.Token{Symbol: "OUSD", Address: "0x1111111111111111111111111111111111111111", Name: "Other USD", Version: "1", Decimals: 6, USD: true},
+}
 
 func decodeHeader(t *testing.T, r Response) x402.PaymentRequired {
 	t.Helper()
@@ -110,12 +123,12 @@ func steps(h HowToPay) []string {
 
 // Every format carries the protocol header and the same cache rules.
 func TestEveryFormatCarriesTheHeader(t *testing.T) {
-	for name, req := range map[string]Request{"api": cli, "browser": browser, "agent": agent} {
-		r := render(t, entry(t, nil), req)
+	for name, req := range map[string]Request{"api": api, "browser": browser, "agent": agent} {
+		r := render(t, entry(t, func(r *pricing.Route) { r.Help = nil }), req)
 		for k, want := range map[string]string{
 			"Cache-Control":                 "no-store",
 			"Vary":                          "Accept",
-			"Link":                          `<https://docs.radiustech.xyz/build/x402/>; rel="help"`,
+			"Link":                          `<` + chain.BaseSepolia.Docs + `>; rel="help"`,
 			"Access-Control-Expose-Headers": "PAYMENT-REQUIRED",
 		} {
 			if got := r.Headers.Get(k); got != want {
@@ -130,21 +143,26 @@ func TestEveryFormatCarriesTheHeader(t *testing.T) {
 	}
 }
 
-// The error line is what x402 clients print: one short line, price and command.
-func TestErrorLineIsPriceAndCommand(t *testing.T) {
-	pr := decodeHeader(t, render(t, entry(t, nil), cli))
-	want := "Payment required: 0.001 SBC on Radius testnet. Pay with: " + payCommand
-	if pr.Error != want {
-		t.Errorf("error line\n got %s\nwant %s", pr.Error, want)
+// The error line is what x402 clients print: one short line, the price and how it is paid.
+// A refused payment's reason leads it.
+func TestErrorLineIsPriceAndMethod(t *testing.T) {
+	pr := decodeHeader(t, render(t, entry(t, nil), api))
+	if pr.Error != errorLine {
+		t.Errorf("error line\n got %s\nwant %s", pr.Error, errorLine)
 	}
 	if pr.Resource.URL != url || pr.Resource.Description != "httpbin, one call" || pr.Resource.MimeType != "application/json" {
 		t.Errorf("resource %+v", pr.Resource)
+	}
+	refused := api
+	refused.Refused = x402.ReasonInsufficientFunds
+	if pr := decodeHeader(t, render(t, entry(t, nil), refused)); pr.Error != x402.ReasonInsufficientFunds+": payment refused. "+errorLine {
+		t.Errorf("refused error line %q", pr.Error)
 	}
 }
 
 func TestAPIClientGetsJSONWithSteps(t *testing.T) {
 	e := entry(t, nil)
-	r := render(t, e, cli)
+	r := render(t, e, api)
 	if r.Headers.Get("Content-Type") != "application/json" {
 		t.Fatalf("content-type %q", r.Headers.Get("Content-Type"))
 	}
@@ -167,24 +185,27 @@ func TestAPIClientGetsJSONWithSteps(t *testing.T) {
 		t.Fatalf("how-to-pay extension %+v", body.Extensions)
 	}
 	info := ext.Info
-	if info.Summary != "GET "+url+" costs 0.001 SBC on Radius testnet." || info.PayTo != e.Requirements.PayTo || info.SDK.Import != "radius-sdk/client" {
+	if info.Summary != "GET "+url+" costs 0.001 USDC on Base Sepolia." || info.PayTo != e.Requirements.PayTo ||
+		info.Price != "0.001" || info.Asset != "USDC" || info.Network != "Base Sepolia" || info.Docs != chain.BaseSepolia.Docs {
 		t.Errorf("info %+v", info)
 	}
-	if !strings.Contains(info.Message, "faucet") {
-		t.Errorf("route message %q not in the body", info.Message)
+	if want := (SDK{Package: "@x402/fetch", Import: "@x402/fetch", Entry: "wrapFetchWithPayment", Note: "a fetch that reads this 402, signs the payment and retries"}); info.SDK != want {
+		t.Errorf("sdk %+v", info.SDK)
 	}
-	want := []string{
-		"install: npm i -g radius-cli",
-		"create-wallet: radius-cli wallet new",
-		"fund: radius-cli --network testnet wallet faucet",
-		"pay: " + payCommand,
+	if !strings.Contains(info.Message, "faucet") || info.Description != "httpbin, one call" {
+		t.Errorf("route message %q or description %q not in the body", info.Message, info.Description)
 	}
+	want := []string{"fund: " + fundStep, "pay: " + payStep}
 	if got := steps(info); !reflect.DeepEqual(got, want) {
 		t.Errorf("steps\n got %q\nwant %q", got, want)
 	}
+	if info.Steps[0].Note != "token contract "+chain.BaseSepolia.Token.Address || !strings.Contains(info.Steps[1].Note, "PAYMENT-REQUIRED header") {
+		t.Errorf("step notes %+v", info.Steps)
+	}
+	// As decoded from the body: the exported fields are all a reader gets.
 	wantOpt := []Option{{
-		Price: "0.001", Asset: "SBC", AssetAddress: radius.SBC, Network: "Radius testnet", NetworkID: "eip155:72344",
-		PayTo: e.Requirements.PayTo, Method: "eip3009", PayWith: "radius-cli",
+		Price: "0.001", Asset: "USDC", AssetAddress: chain.BaseSepolia.Token.Address, Network: "Base Sepolia", NetworkID: "eip155:84532",
+		PayTo: e.Requirements.PayTo, Method: "eip3009", PayWith: payWith,
 	}}
 	if !reflect.DeepEqual(info.Options, wantOpt) {
 		t.Errorf("options\n got %+v\nwant %+v", info.Options, wantOpt)
@@ -202,22 +223,23 @@ func TestAgentAskingForMarkdownGetsIt(t *testing.T) {
 	md := string(r.Body)
 	for _, want := range []string{
 		"# Payment required",
-		"GET " + url + " costs 0.001 SBC on Radius testnet.",
-		"```sh\n" + payCommand + "\n```",
-		"1. `npm i -g radius-cli`",
-		"2. `radius-cli wallet new`",
-		"3. `radius-cli --network testnet wallet faucet`",
-		"4. `" + payCommand + "`",
-		"| 0.001 SBC | Radius testnet (`eip155:72344`) | `0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4` | EIP-3009 | radius-cli |",
-		"`createRadiusFetch` from `radius-sdk/client`",
-		"faucet first", // the route's message
+		"GET " + url + " costs 0.001 USDC on Base Sepolia. Paid per request with x402; nothing has been charged.",
+		"Any x402 v2 client pays it",
+		"1. `" + fundStep + "`  \n   token contract " + chain.BaseSepolia.Token.Address,
+		"2. `" + payStep + "`",
+		"| Price | Network | Pay to | Method | Pay with |",
+		"| 0.001 USDC | Base Sepolia (`eip155:84532`) | `0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4` | EIP-3009 | " + payWith + " |",
+		"`wrapFetchWithPayment` from `@x402/fetch` (npm `@x402/fetch`)",
+		"httpbin, one call", // the route's description
+		"faucet first",      // the route's message
+		"Docs: " + chain.BaseSepolia.Docs,
 	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}
 	}
-	// The pay command comes first, then the steps, the options and the SDK.
-	if !inOrder(md, "```sh", "## Steps", "## Payment options", "## Pay from code") {
+	// How it is paid comes first, then the steps, the options and the SDK.
+	if !inOrder(md, "## Pay\n", "## Steps", "## Payment options", "## Pay from code") {
 		t.Errorf("sections out of order:\n%s", md)
 	}
 }
@@ -239,31 +261,51 @@ func TestCallerURLCannotBreakTheFormat(t *testing.T) {
 	}
 }
 
-func TestBrowserGetsHTMLWithTheSteps(t *testing.T) {
+// A policy's text reaches a markdown table cell: a | in it must not split the row, and a
+// line break must not end it.
+func TestPolicyTextCannotBreakTheTable(t *testing.T) {
+	r := chain.BaseSepolia.ExactRequirements("1000", seller, 60)
+	r.Asset = "0x2222222222222222222222222222222222222222"
+	r.Extra = &x402.ExactExtra{AssetTransferMethod: x402.TransferEIP3009, Name: "A|B\n| x | `y`", Version: "1"}
+	req := agent
+	req.Offers = offers([]x402.Requirements{r})
+	md := string(render(t, entry(t, nil), req).Body)
+	if !strings.Contains(md, `| 0.001 A\|B \| x \| %60y%60 (token 0x2222222222222222222222222222222222222222) | Base Sepolia (`) {
+		t.Errorf("token name broke the options table:\n%s", md)
+	}
+}
+
+func TestBrowserGetsHTMLWithTheTerms(t *testing.T) {
 	r := render(t, entry(t, nil), browser)
 	if r.Headers.Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Fatalf("content-type %q", r.Headers.Get("Content-Type"))
 	}
 	html := string(r.Body)
-	quoted := strings.ReplaceAll(strings.ReplaceAll(payCommand, "'", "&#39;"), "&q", "&amp;q")
-	quoted = strings.ReplaceAll(quoted, "&r=", "&amp;r=")
 	for _, want := range []string{
-		"$0.001", "Radius testnet", `title="0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4"`, "npm i -g radius-cli", "radius-cli wallet new",
-		"radius-cli --network testnet wallet faucet",
-		`<pre>` + quoted + `</pre><button type="button" class="copy">Copy</button>`,
+		"<title>402 Payment Required · 34.173.224.114</title>", "402 · GET 34.173.224.114/get?q=1&amp;r=2",
+		`<p class="price">$0.001</p>`, "httpbin, one call", "faucet first",
+		`Pays $0.001 in USDC on Base to <code title="0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4">0x2a52…fBe4</code>.`,
+		"Use an x402 client that supports EIP-3009, such as <code>@x402/fetch</code>",
 		"Using an AI agent? Hand it this prompt", "Fetch this for me: GET",
+		"0.001 USDC on Base Sepolia.\nPay it with an x402 v2 client such as @x402/fetch", "Do not pay more than 0.001 USDC without asking me.",
+		`</pre><button type="button" class="copy">Copy</button>`,
 		`<span class="test">Test network</span>`, `id="opt0" checked hidden>`,
+		"From code: <code>wrapFetchWithPayment</code>", `<a href="` + chain.BaseSepolia.Docs + `">Docs</a>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	// One option: no choice to make, and its token is known, so no contract is shown.
+	if strings.Contains(html, `role="radiogroup"`) || strings.Count(html, `class="panel"`) != 1 || strings.Contains(html, "Token <code>") {
+		t.Error("a one-option page shows a choice or an unknown token")
 	}
 	// The only script is the copy buttons, and they read the text beside them, nothing else.
 	if strings.Count(html, "<script") != 1 || !strings.Contains(html, "navigator.clipboard.writeText(el.textContent)") ||
 		strings.Contains(html, "fetch(") || strings.Contains(html, "src=") {
 		t.Error("page script is not just the copy buttons")
 	}
-	if !inOrder(html, `<p class="price">$0.001</p>`, "per request", `<div class="term cmd">`, "First time? Set up radius-cli", "Using an AI agent?", "From code:") {
+	if !inOrder(html, `<p class="price">$0.001</p>`, "per request", `<section class="panel" id="panel0">`, "Using an AI agent?", "From code:") {
 		t.Error("sections out of order")
 	}
 }
@@ -306,7 +348,7 @@ func TestHelpOverrides(t *testing.T) {
 	e := entry(t, func(r *pricing.Route) {
 		r.Help = &pricing.Help{DocsURL: "https://api.example/pay", Message: "Ask ops for credit."}
 	})
-	r := render(t, e, cli)
+	r := render(t, e, api)
 	pr := decodeHeader(t, r)
 	if r.Headers.Get("Link") != `<https://api.example/pay>; rel="help"` {
 		t.Errorf("link %q", r.Headers.Get("Link"))
@@ -316,36 +358,46 @@ func TestHelpOverrides(t *testing.T) {
 	}
 }
 
-// Mainnet has no faucet, and the network is still named: a buyer's radius-cli config could
-// otherwise point it at testnet.
-func TestMainnetHasNoFaucet(t *testing.T) {
-	e := entry(t, func(r *pricing.Route) { r.Network = radius.Mainnet.Network(); r.Help = nil })
+// A mainnet route is named and priced like any other, and its page carries no "Test
+// network" badge. Neither does a page whose options are on both sides.
+func TestMainnetPageHasNoTestBadge(t *testing.T) {
+	e := entry(t, func(r *pricing.Route) { r.Network, r.Asset, r.Help = otherNet.Network(), otherNet.Token.Address, nil })
 	r := render(t, e, Request{Method: http.MethodPost, URL: url})
 	pr := decodeHeader(t, r)
-	if pr.Error != "Payment required: 0.001 SBC on Radius mainnet. Pay with: radius-cli --network mainnet wallet pay post '"+url+"' --threshold 0.001" {
+	if pr.Error != "Payment required: 0.001 OUSD on Other net. Pay with any x402 v2 client (exact, EIP-3009)." {
 		t.Errorf("error %q", pr.Error)
 	}
-	if strings.Contains(string(r.Body), "wallet faucet") || strings.Contains(string(r.Body), "RADIUS_NETWORK") {
-		t.Error("mainnet 402 offers the testnet faucet or the environment variable")
+	h := info(t, r)
+	if h.Summary != "POST "+url+" costs 0.001 OUSD on Other net." || h.Docs != otherNet.Docs ||
+		h.Steps[0].Run != "# the paying wallet needs 0.001 OUSD on Other net" || h.Options[0].NetworkID != "eip155:99999" {
+		t.Errorf("info %+v", h)
 	}
-	fund := info(t, r).Steps[2]
-	if fund.Run != "radius-cli wallet address" || fund.Note != "send at least 0.001 SBC on Radius mainnet to this address; `radius-cli --network mainnet wallet balance` shows when it has arrived" {
-		t.Errorf("fund step %+v", fund)
-	}
-	// The page for a mainnet route says nothing about test networks.
 	page := string(render(t, e, Request{Method: http.MethodPost, URL: url, Accept: browser.Accept}).Body)
-	if strings.Contains(strings.ToLower(page), "testnet") || strings.Contains(page, "Test network") {
+	if strings.Contains(strings.ToLower(page), "sepolia") || strings.Contains(page, "Test network") {
 		t.Error("mainnet page mentions a test network")
 	}
-	if !strings.Contains(page, "in SBC on Radius") || !strings.Contains(page, `<p class="price">$0.001</p>`) {
+	if !strings.Contains(page, "in OUSD on Other to") || !strings.Contains(page, `<p class="price">$0.001</p>`) || !strings.Contains(page, "402 · POST ") {
 		t.Error("mainnet page does not name the chain or price it in dollars")
+	}
+
+	both := Request{Method: http.MethodGet, URL: url, Accept: browser.Accept, Offers: offers([]x402.Requirements{
+		chain.BaseSepolia.ExactRequirements("1000", seller, 60),
+		otherNet.ExactRequirements("1000", seller, 60),
+	})}
+	page = string(render(t, entry(t, nil), both).Body)
+	if strings.Contains(page, "Test network") || !strings.Contains(page, ">Base USDC</label>") || !strings.Contains(page, ">Other OUSD</label>") {
+		t.Error("a page with a mainnet option is badged as a test network, or lacks an option")
+	}
+	both.Accept = api.Accept
+	if pr := decodeHeader(t, render(t, entry(t, nil), both)); pr.Error != errorLine+" (2 payment options; see the response body)" || len(pr.Accepts) != 2 {
+		t.Errorf("error %q, %d options", pr.Error, len(pr.Accepts))
 	}
 }
 
 // A chain with no profile is named, if it is well known, instead of shown as CAIP-2.
 func TestPageNamesWellKnownChains(t *testing.T) {
 	reqs := []x402.Requirements{
-		radius.Mainnet.ExactRequirements("1000", seller, 60),
+		chain.BaseSepolia.ExactRequirements("1000", seller, 60),
 		{Scheme: x402.SchemeExact, Network: "eip155:8453", Amount: "1000", Asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", PayTo: seller, MaxTimeoutSeconds: 60,
 			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferEIP3009, Name: "USD Coin", Version: "2"}},
 	}
@@ -358,60 +410,48 @@ func TestPageNamesWellKnownChains(t *testing.T) {
 	}
 }
 
-// radius-cli pays USDC on Base Sepolia as `--networks base` on its testnet side.
-func TestBaseSepoliaRoutePaysWithRadiusCLI(t *testing.T) {
-	e := entry(t, func(r *pricing.Route) {
-		r.Network, r.Asset, r.Help = radius.BaseSepolia.Network(), radius.BaseSepolia.Token.Address, nil
-	})
-	r := render(t, e, cli)
-	cmd := "radius-cli --network testnet wallet pay get '" + url + "' --networks base --threshold 0.001"
-	if pr := decodeHeader(t, r); pr.Error != "Payment required: 0.001 USDC on Base Sepolia. Pay with: "+cmd {
-		t.Errorf("error %q", pr.Error)
-	}
-	h := info(t, r)
-	want := []string{
-		"install: npm i -g radius-cli",
-		"create-wallet: radius-cli wallet new",
-		"fund: radius-cli wallet address",
-		"pay: " + cmd,
-	}
-	if got := steps(h); !reflect.DeepEqual(got, want) {
-		t.Errorf("steps\n got %q\nwant %q", got, want)
-	}
-	if h.Steps[2].Note != "send at least 0.001 USDC on Base Sepolia to this address; `radius-cli --network testnet wallet balance` shows when it has arrived" || h.Options[0].PayWith != "radius-cli" {
-		t.Errorf("fund %+v, options %+v", h.Steps[2], h.Options)
-	}
-}
-
 const seller = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 
-// threeOptions is what the live Platform policy offers: SBC on Radius testnet and USDC on
-// Base Sepolia by EIP-3009, and SBC on Base Sepolia by Permit2. USDC is dearer here, to
-// show the threshold is the dearest option.
+// The tokens of threeOptions that this build has no profile for.
+const (
+	otherAsset  = "0x1111111111111111111111111111111111111111"
+	permitAsset = "0x2222222222222222222222222222222222222222"
+)
+
+// threeOptions is the shape of ../policy/testdata/three_options.json: USDC on Base Sepolia
+// by EIP-3009, with a member in extra this build does not model; a token on a network this
+// build has no profile for, dearer; and another token on Base Sepolia by Permit2.
 func threeOptions() []x402.Requirements {
-	sbc := radius.Testnet.ExactRequirements("1000", seller, 60)
-	sbc.ExtraRaw = `{"assetTransferMethod":"eip3009","name":"Stable Coin","version":"1","futureExtra":{"kept":true}}`
+	usdc := chain.BaseSepolia.ExactRequirements("1000", seller, 60)
+	usdc.ExtraRaw = `{"assetTransferMethod":"eip3009","name":"USDC","version":"2","futureExtra":{"kept":true}}`
 	return []x402.Requirements{
-		sbc,
-		radius.BaseSepolia.ExactRequirements("2500", seller, 60),
-		{Scheme: x402.SchemeExact, Network: radius.BaseSepolia.Network(), Amount: "1000", Asset: "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16", PayTo: seller, MaxTimeoutSeconds: 60,
-			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2, Name: "Stable Coin", Version: "1"}},
+		usdc,
+		{Scheme: x402.SchemeExact, Network: "eip155:99999", Amount: "2500", Asset: otherAsset, PayTo: seller, MaxTimeoutSeconds: 60,
+			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferEIP3009, Name: "Other USD", Version: "1"}},
+		{Scheme: x402.SchemeExact, Network: chain.BaseSepolia.Network(), Amount: "1000", Asset: permitAsset, PayTo: seller, MaxTimeoutSeconds: 60,
+			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2, Name: "Third USD", Version: "1"}},
 	}
 }
 
+// offers describes the requirements as the filter does (NewOffer), except on otherNet,
+// which the test knows and the build's profile list does not.
 func offers(reqs []x402.Requirements) []Offer {
 	out := make([]Offer, len(reqs))
 	for i, r := range reqs {
+		if r.Network == otherNet.Network() && r.Asset == otherNet.Token.Address && r.Amount == "1000" {
+			out[i] = newOffer(r, &otherNet, 6)
+			continue
+		}
 		out[i] = NewOffer(r, 6)
 	}
 	return out
 }
 
-// One radius-cli command pays every option it can, networks in the order offered, up to the
-// dearest; the option it cannot pay says what does. The header offers exactly what it did.
-func TestThreeOptionsOneCommand(t *testing.T) {
+// Several options: the header offers exactly what it was given, in order; the text leads
+// with the first and lists them all, each with the kind of client that pays it.
+func TestThreeOptions(t *testing.T) {
 	reqs := threeOptions()
-	req := cli
+	req := api
 	req.Offers = offers(reqs)
 	r := render(t, entry(t, nil), req)
 
@@ -421,39 +461,33 @@ func TestThreeOptionsOneCommand(t *testing.T) {
 	if err := x402.DecodeHeader(r.Headers.Get(x402.HeaderPaymentRequired), &raw); err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := json.Marshal(reqs); !bytes.Equal(raw.Accepts, want) {
+	if want, _ := json.Marshal(reqs); !bytes.Equal(raw.Accepts, want) || !bytes.Contains(raw.Accepts, []byte(`"futureExtra":{"kept":true}`)) {
 		t.Errorf("header accepts\n got %s\nwant %s", raw.Accepts, want)
 	}
 
-	cmd := "radius-cli --network testnet wallet pay get '" + url + "' --networks radius,base --threshold 0.0025"
-	if pr := decodeHeader(t, r); pr.Error != "Payment required: 0.001 SBC on Radius testnet. Pay with: "+cmd+" (3 payment options; see the response body)" {
+	if pr := decodeHeader(t, r); pr.Error != errorLine+" (3 payment options; see the response body)" {
 		t.Errorf("error %q", pr.Error)
 	}
 	h := info(t, r)
-	want := []string{
-		"install: npm i -g radius-cli",
-		"create-wallet: radius-cli wallet new",
-		"fund: radius-cli --network testnet wallet faucet",
-		"pay: " + cmd,
-	}
-	if got := steps(h); !reflect.DeepEqual(got, want) {
+	if got, want := steps(h), []string{"fund: " + fundStep, "pay: " + payStep}; !reflect.DeepEqual(got, want) {
 		t.Errorf("steps\n got %q\nwant %q", got, want)
 	}
-	if !strings.Contains(h.Steps[2].Note, "or hold 0.0025 USDC on Base Sepolia instead") {
-		t.Errorf("fund note %q", h.Steps[2].Note)
+	if h.Steps[0].Note != "token contract "+chain.BaseSepolia.Token.Address+"; or pay one of the other options instead" {
+		t.Errorf("fund note %q", h.Steps[0].Note)
 	}
-	if h.Summary != "GET "+url+" costs 0.001 SBC on Radius testnet (one of 3 payment options)." {
+	if h.Summary != "GET "+url+" costs 0.001 USDC on Base Sepolia (one of 3 payment options)." {
 		t.Errorf("summary %q", h.Summary)
 	}
-	type row struct{ price, asset, network, id, method, payWith string }
+	type row struct{ price, asset, address, network, id, method, payWith string }
 	var got []row
 	for _, o := range h.Options {
-		got = append(got, row{o.Price, o.Asset, o.Network, o.NetworkID, o.Method, o.PayWith})
+		got = append(got, row{o.Price, o.Asset, o.AssetAddress, o.Network, o.NetworkID, o.Method, o.PayWith})
 	}
+	const permit2With = "an x402 v2 client that supports Permit2, e.g. @x402/fetch"
 	wantRows := []row{
-		{"0.001", "SBC", "Radius testnet", "eip155:72344", "eip3009", "radius-cli"},
-		{"0.0025", "USDC", "Base Sepolia", "eip155:84532", "eip3009", "radius-cli"},
-		{"0.001", "tokens", "Base Sepolia", "eip155:84532", "permit2", "an x402 v2 client that supports Permit2, e.g. @x402/fetch; radius-cli pays the other options"},
+		{"0.001", "USDC", chain.BaseSepolia.Token.Address, "Base Sepolia", "eip155:84532", "eip3009", payWith},
+		{"0.0025", "tokens", otherAsset, "eip155:99999", "eip155:99999", "eip3009", payWith},
+		{"0.001", "tokens", permitAsset, "Base Sepolia", "eip155:84532", "permit2", permit2With},
 	}
 	if !reflect.DeepEqual(got, wantRows) {
 		t.Errorf("options\n got %+v\nwant %+v", got, wantRows)
@@ -462,69 +496,47 @@ func TestThreeOptionsOneCommand(t *testing.T) {
 	req.Accept = "text/markdown"
 	md := string(render(t, entry(t, nil), req).Body)
 	for _, want := range []string{
-		"```sh\n" + cmd + "\n```",
-		"| 0.0025 USDC | Base Sepolia (`eip155:84532`) | `" + seller + "` | EIP-3009 | radius-cli |",
-		"| 0.001 Stable Coin (token 0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16) | Base Sepolia (`eip155:84532`) | `" + seller + "` | Permit2 | an x402 v2 client",
+		"costs 0.001 USDC on Base Sepolia (one of 3 payment options). Paid per request",
+		"   token contract " + chain.BaseSepolia.Token.Address + "; or pay one of the other options instead",
+		"| 0.001 USDC | Base Sepolia (`eip155:84532`) | `" + seller + "` | EIP-3009 | " + payWith + " |\n" +
+			"| 0.0025 Other USD (token " + otherAsset + ") | eip155:99999 (`eip155:99999`) | `" + seller + "` | EIP-3009 | " + payWith + " |\n" +
+			"| 0.001 Third USD (token " + permitAsset + ") | Base Sepolia (`eip155:84532`) | `" + seller + "` | Permit2 | " + permit2With + " |\n",
 	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}
 	}
-	req.Accept = "text/html"
-	if html := string(render(t, entry(t, nil), req).Body); !strings.Contains(html, "--networks radius,base --threshold 0.0025</pre><button") {
-		t.Errorf("page lacks the command:\n%s", html)
-	}
 }
 
-// Offers on testnet and mainnet need a command each: radius-cli takes one side per run.
-func TestOffersOnBothSidesGetACommandEach(t *testing.T) {
-	req := cli
-	req.Offers = offers([]x402.Requirements{
-		radius.Mainnet.ExactRequirements("1000", seller, 60),
-		radius.Testnet.ExactRequirements("1000", seller, 60),
-	})
-	r := render(t, entry(t, nil), req)
-	main := "radius-cli --network mainnet wallet pay get '" + url + "' --threshold 0.001"
-	test := "radius-cli --network testnet wallet pay get '" + url + "' --threshold 0.001"
-	want := []string{
-		"install: npm i -g radius-cli",
-		"create-wallet: radius-cli wallet new",
-		"fund: radius-cli wallet address",
-		"pay: " + main,
-		"fund: radius-cli --network testnet wallet faucet",
-		"pay: " + test,
-	}
-	if got := steps(info(t, r)); !reflect.DeepEqual(got, want) {
-		t.Errorf("steps\n got %q\nwant %q", got, want)
-	}
-	if pr := decodeHeader(t, r); !strings.Contains(pr.Error, "Pay with: "+main+" (2 payment options") {
-		t.Errorf("error %q", pr.Error)
-	}
-}
-
-// No option radius-cli can pay: the steps say what any x402 client has to do.
-func TestUnknownNetworkGetsGenericSteps(t *testing.T) {
+// An option on a network this build has no profile for: the text names it by its CAIP-2
+// name and its token as "tokens", and sends the reader to the protocol's docs.
+func TestUnknownNetworkIsNamedByItsID(t *testing.T) {
 	unknown := x402.Requirements{Scheme: x402.SchemeExact, Network: "eip155:1", Amount: "1000", Asset: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", PayTo: seller, MaxTimeoutSeconds: 60}
-	req := cli
+	req := api
 	req.Offers = offers([]x402.Requirements{unknown})
-	r := render(t, entry(t, nil), req)
+	r := render(t, entry(t, func(r *pricing.Route) { r.Help = nil }), req)
 	if pr := decodeHeader(t, r); pr.Error != "Payment required: 0.001 tokens on eip155:1. Pay with any x402 v2 client (exact, EIP-3009)." {
 		t.Errorf("error %q", pr.Error)
 	}
 	h := info(t, r)
 	want := []string{
 		"fund: # the paying wallet needs 0.001 tokens on eip155:1",
-		"pay: " + "# any x402 v2 client: sign the exact (EIP-3009) terms and retry with a PAYMENT-SIGNATURE header",
+		"pay: " + payStep,
 	}
 	if got := steps(h); !reflect.DeepEqual(got, want) {
 		t.Errorf("steps\n got %q\nwant %q", got, want)
 	}
-	if h.SDK.Package != "@x402/fetch" || h.Options[0].PayWith != "an x402 v2 client that supports EIP-3009, e.g. @x402/fetch" || h.Docs != "https://x402.org" {
+	if h.SDK.Package != "@x402/fetch" || h.Options[0].PayWith != payWith || h.Docs != "https://x402.org" {
 		t.Errorf("sdk %+v, options %+v, docs %s", h.SDK, h.Options, h.Docs)
 	}
+	if r.Headers.Get("Link") != `<https://x402.org>; rel="help"` {
+		t.Errorf("link %q", r.Headers.Get("Link"))
+	}
 	req.Accept = "text/html"
-	if html := string(render(t, entry(t, nil), req).Body); strings.Contains(html, "radius-cli --network") || !strings.Contains(html, "@x402/fetch") {
-		t.Error("page offers a radius-cli command that cannot pay")
+	html := string(render(t, entry(t, nil), req).Body)
+	if !strings.Contains(html, "Pays 0.001 tokens in tokens on Ethereum to") || !strings.Contains(html, "Token <code>0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48</code>.") ||
+		strings.Contains(html, "Test network") || strings.Contains(html, "$0.001") {
+		t.Errorf("page for an unknown token:\n%s", html)
 	}
 }
 
@@ -532,63 +544,63 @@ func TestUnknownNetworkGetsGenericSteps(t *testing.T) {
 func TestOfferBoundsDecimals(t *testing.T) {
 	r := x402.Requirements{Scheme: x402.SchemeExact, Network: "eip155:1", Amount: "1000", Asset: seller, PayTo: seller}
 	for _, d := range []int{-1, 2_000_000_000} {
-		if o := NewOffer(r, d); len(o.Price) > maxTokenDecimals+8 || o.RadiusCLI {
+		if o := NewOffer(r, d); len(o.Price) > maxTokenDecimals+8 || o.KnownToken {
 			t.Errorf("decimals %d: %+v", d, o)
 		}
 	}
 	r.Amount = "not a number"
-	if o := NewOffer(r, 6); o.RadiusCLI || o.Price != "not a number atomic units" {
+	if o := NewOffer(r, 6); o.Price != "not a number atomic units" {
 		t.Errorf("unreadable amount: %+v", o)
 	}
 }
 
-// radius-cli pays a network's own token, by EIP-3009 or Permit2; nothing else.
-func TestRadiusCLIPaysOnlyItsTokens(t *testing.T) {
-	usdc := radius.BaseSepolia.ExactRequirements("1000", seller, 60)
-	permit2 := usdc
-	permit2.Extra = &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2}
-	other := usdc
-	other.Extra = &x402.ExactExtra{AssetTransferMethod: "eip2612"}
-	upto := usdc
-	upto.Scheme = "upto"
-	sbcOnBase := usdc
-	sbcOnBase.Asset = radius.SBC
+// An offer's token is known only when it is its network's own: then it has a symbol and
+// the profile's decimals, whatever the option says; any other token is "tokens", priced
+// with the option's decimals.
+func TestOfferKnowsOnlyTheNetworksToken(t *testing.T) {
+	usdc := chain.BaseSepolia.ExactRequirements("1000", seller, 60)
+	lower := usdc
+	lower.Asset = strings.ToLower(usdc.Asset)
+	another := usdc
+	another.Asset = permitAsset
+	elsewhere := usdc
+	elsewhere.Network = "eip155:99999"
 	for name, c := range map[string]struct {
-		r    x402.Requirements
-		pays bool
+		r             x402.Requirements
+		known         bool
+		symbol, price string
+		profile       bool
 	}{
-		"USDC EIP-3009": {usdc, true}, "USDC Permit2": {permit2, true}, "another method": {other, false},
-		"another scheme": {upto, false}, "another token": {sbcOnBase, false},
+		"USDC on Base Sepolia":        {usdc, true, "USDC", "0.001", true},
+		"USDC, address in lower case": {lower, true, "USDC", "0.001", true},
+		"another token":               {another, false, "tokens", "0.00001", true},
+		"USDC's address elsewhere":    {elsewhere, false, "tokens", "0.00001", false},
 	} {
-		if got := NewOffer(c.r, 6).RadiusCLI; got != c.pays {
-			t.Errorf("%s: radius-cli pays = %v", name, got)
+		o := NewOffer(c.r, 8)
+		if o.KnownToken != c.known || o.Symbol != c.symbol || o.Price != c.price || (o.Profile != nil) != c.profile {
+			t.Errorf("%s: %+v", name, o)
 		}
 	}
 }
 
-func TestLongURLIsElidedFromTheErrorLine(t *testing.T) {
-	req := cli
+// The error line is one short line whatever the URL: the URL is in the resource, not in it.
+func TestErrorLineLeavesTheURLOut(t *testing.T) {
+	req := api
 	req.URL = "http://x/" + strings.Repeat("a", 2000)
 	pr := decodeHeader(t, render(t, entry(t, nil), req))
-	if strings.Contains(pr.Error, "aaaa") || !strings.Contains(pr.Error, "'<this URL>'") || pr.Resource.URL != req.URL {
+	if pr.Error != errorLine || pr.Resource.URL != req.URL {
 		t.Errorf("error %q, resource %q", pr.Error, pr.Resource.URL[:20])
 	}
 }
 
-func TestShellQuote(t *testing.T) {
-	if got := shellQuote(`http://x/it's?a=1&b=2`); got != `'http://x/it'\''s?a=1&b=2'` {
-		t.Errorf("%s", got)
-	}
-}
-
 // TestOurBuyerPaysOurPaywall closes the loop: the M2 buyer reads the header this package
-// renders, chooses the offer under the CLI's threshold, and the filter's verifier accepts
+// renders, chooses the offer under its threshold, and the filter's verifier accepts
 // what it signed against the route's own requirements.
 func TestOurBuyerPaysOurPaywall(t *testing.T) {
 	e := entry(t, nil)
-	pr := decodeHeader(t, render(t, e, cli))
+	pr := decodeHeader(t, render(t, e, api))
 	key, _ := evm.ParsePrivateKey("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d")
-	w := &buyer.Wallet{Key: key, Network: radius.Testnet}
+	w := &buyer.Wallet{Key: key, Network: chain.BaseSepolia}
 	offer, err := w.Choose(pr, e.Price)
 	if err != nil {
 		t.Fatal(err)
@@ -603,27 +615,32 @@ func TestOurBuyerPaysOurPaywall(t *testing.T) {
 	}
 }
 
-// The page's options are a choice: "whichever you hold" first (radius-cli pays two of
-// them), then each option with the command that pays only it, shown by CSS when picked.
+// The page's options are a choice: one segment and one panel each, in the order offered,
+// the panel shown by CSS when its option is picked. Each panel says what pays it.
 func TestPageLetsTheVisitorPickAnOption(t *testing.T) {
 	reqs := threeOptions()
 	page := string(render(t, entry(t, nil), Request{Method: http.MethodGet, URL: url, Accept: browser.Accept, Offers: offers(reqs)}).Body)
-	q := func(s string) string { return strings.NewReplacer("'", "&#39;", "&", "&amp;").Replace(s) }
 	for _, want := range []string{
-		`id="opt0" checked>Any</label>`, "Pays on Radius or Base, whichever your wallet has funds on.",
-		`id="opt1">`, `id="opt2">`, `id="opt3">`,
+		`<div class="seg" role="radiogroup" aria-label="Pay on">`,
+		`id="opt0" checked>Base USDC</label>`, `id="opt1">eip155:99999 Other USD</label>`, `id="opt2">Base Third USD</label>`,
 		"body:has(#opt0:checked) #panel0 { display: block; }",
-		"body:has(#opt3:checked) #panel3 { display: block; }",
-		q("radius-cli --network testnet wallet pay get '" + url + "' --networks radius,base --threshold 0.0025"),
-		q("radius-cli --network testnet wallet pay get '" + url + "' --threshold 0.001"),
-		q("radius-cli --network testnet wallet pay get '" + url + "' --networks base --threshold 0.0025"),
-		"radius-cli does not pay this option yet",
+		"body:has(#opt2:checked) #panel2 { display: block; }",
+		"@supports not selector(:has(*)) { #panel0 { display: block; } }",
+		`<p class="price">$0.001</p>`,
+		"Pays $0.001 in USDC on Base to", "Use an x402 client that supports EIP-3009",
+		"Pays 0.0025 Other USD in Other USD on eip155:99999 to", "Token <code>" + otherAsset + "</code>.",
+		"Pays 0.001 Third USD in Third USD on Base to", "Use an x402 client that supports Permit2", "Token <code>" + permitAsset + "</code>.",
+		"or one of the other 2 options in the 402&#39;s PAYMENT-REQUIRED header",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Count(page, `class="panel"`) != 4 || strings.Count(page, "<script") != 1 {
-		t.Error("want one panel per choice and no script beyond the copy buttons")
+	if !inOrder(page, `id="panel0"`, `id="panel1"`, `id="panel2"`) || strings.Contains(page, "#panel3") {
+		t.Error("panels are not one per option in the order offered")
+	}
+	// One option is not on a test network this build knows, so the page is not badged.
+	if strings.Count(page, `class="panel"`) != 3 || strings.Count(page, "<script") != 1 || strings.Contains(page, "Test network") {
+		t.Error("want one panel per option, no script beyond the copy buttons, no test badge")
 	}
 }

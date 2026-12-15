@@ -25,15 +25,16 @@ docker compose up --build          # builds the filter and settler images from t
 curl -i localhost:8080/anything/paid   # 402, PAYMENT-REQUIRED header and how to pay
 ```
 
-Pay it with [radius-cli](https://docs.radiustech.xyz/reference/radius-cli) (Node 22 or later):
+Pay it with any x402 v2 client. The repo's own test buyer, from the repository root
+(Go 1.27 or later):
 
 ```bash
-npx radius-cli@0.8.0 --network testnet wallet new       # a testnet wallet
-npx radius-cli@0.8.0 --network testnet wallet faucet    # test SBC
-npx radius-cli@0.8.0 --network testnet wallet pay get 'http://localhost:8080/anything/paid' --threshold 0.001
+go run ./cmd/x402-buyer keygen     # a Base Sepolia key in ~/.x402, prints its address
+# send that address test USDC on Base Sepolia from https://faucet.circle.com
+go run ./cmd/x402-buyer pay -max 0.001 'http://localhost:8080/anything/paid'
 ```
 
-The 402 prints that last command for you. Then read what the gate added to the paid
+Then read what the gate added to the paid
 request, in seconds, from the filter's metrics:
 
 ```bash
@@ -53,7 +54,7 @@ name. The price table is in [`compose.yaml`](compose.yaml) (`configs.prices`):
 
 | Route | Path | What happens |
 |---|---|---|
-| `paid` | `/anything/paid` | 0.001 SBC on Radius testnet to `PAY_TO`, settled before the response is released |
+| `paid` | `/anything/paid` | 0.001 test USDC on Base Sepolia to `PAY_TO`, settled before the response is released |
 | `free` | `/anything/free` | the filter is switched off for this route |
 | `platform` | `/anything/platform` | governed by a Radius Platform project with `compose.platform.yaml`; refused without it |
 | `unlisted` | everything else | not in the table, so the filter answers 503: a route whose name does not match the table is refused, never served free |
@@ -146,5 +147,5 @@ by default.
   their state through Redis (that is what the cluster runs, two of them); running more
   here means dropping the host port and scraping each one.
 - Images are built from source until public images are published.
-- The demo table charges on Radius testnet only. Another network needs it in the filter's
+- The demo table charges on Base Sepolia only. Another network needs it in the filter's
   `-networks` flag and a route priced on it.

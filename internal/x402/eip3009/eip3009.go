@@ -3,8 +3,8 @@
 // the struct has six fixed fields, and the token's domain is known.
 //
 // The digest is keccak256("\x19\x01" || domainSeparator || structHash). The domain
-// separator computed here matches SBC's DOMAIN_SEPARATOR() on both Radius networks
-// (checked live, see internal/radius and the tests here).
+// separator computed here matches what an EIP-3009 token's DOMAIN_SEPARATOR() returned on
+// two chains (checked live on 2026-10-30; the values are pinned in the tests here).
 package eip3009
 
 import (
@@ -16,13 +16,13 @@ import (
 )
 
 // TypeHash is keccak256 of the EIP-3009 TransferWithAuthorization type string, the
-// value SBC's TRANSFER_WITH_AUTHORIZATION_TYPEHASH() returns.
+// value an EIP-3009 token's TRANSFER_WITH_AUTHORIZATION_TYPEHASH() returns.
 var TypeHash = evm.Keccak256([]byte("TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"))
 
 var domainTypeHash = evm.Keccak256([]byte("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"))
 
 // Domain is the token's EIP-712 domain. Name and Version come from the facilitator's
-// `extra` (SBC's version() reverts on chain) and from ERC-5267 eip712Domain().
+// `extra` (a token's version() may revert on chain) and from ERC-5267 eip712Domain().
 type Domain struct {
 	Name              string
 	Version           string

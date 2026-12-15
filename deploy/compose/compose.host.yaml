@@ -16,7 +16,7 @@ services:
       - -prices-dir=/etc/x402/prices
       - -route-from=host # keys are hosts: lower case, no port; unlisted hosts are refused
       - -redis=redis:6379
-      - -networks=testnet
+      - -networks=base-sepolia
 
 configs:
   prices:
@@ -25,9 +25,9 @@ configs:
         "schemaVersion": 1,
         "routes": {
           "paid.localhost": {
-            "network": "eip155:72344",
+            "network": "eip155:84532",
             "price": "1000",
-            "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "payTo": "${PAY_TO:?set PAY_TO in .env to the wallet that receives payments}",
             "assetTransferMethod": "eip3009",
             "maxTimeoutSeconds": 300,

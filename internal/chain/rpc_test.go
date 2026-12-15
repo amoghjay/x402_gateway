@@ -1,4 +1,4 @@
-package radius
+package chain
 
 import (
 	"encoding/json"
@@ -42,9 +42,9 @@ func TestChainID(t *testing.T) {
 		if method != "eth_chainId" || len(params) != 0 {
 			t.Errorf("%s %s", method, params)
 		}
-		return "0x11a98", nil
+		return "0x14a34", nil
 	})
-	if id, err := r.ChainID(t.Context()); err != nil || id != Testnet.ChainID {
+	if id, err := r.ChainID(t.Context()); err != nil || id != BaseSepolia.ChainID {
 		t.Fatalf("%d %v", id, err)
 	}
 }
@@ -59,12 +59,12 @@ func TestBalanceOf(t *testing.T) {
 		}
 		// balanceOf(address) is 0x70a08231, then the holder left-padded to 32 bytes.
 		want := "0x70a08231000000000000000000000000209693bc6afc0c5328ba36faf03c514ef312287c"
-		if call.To != SBC || call.Data != want || block != "latest" {
+		if call.To != BaseSepolia.Token.Address || call.Data != want || block != "latest" {
 			t.Errorf("to %s data %s block %s", call.To, call.Data, block)
 		}
 		return "0x00000000000000000000000000000000000000000000000000000000000f4240", nil
 	})
-	got, err := r.BalanceOf(t.Context(), SBCAddress, holder)
+	got, err := r.BalanceOf(t.Context(), BaseSepolia.TokenAddress(), holder)
 	if err != nil || got.Cmp(big.NewInt(1_000_000)) != 0 {
 		t.Fatalf("%v %v", got, err)
 	}
@@ -72,7 +72,7 @@ func TestBalanceOf(t *testing.T) {
 
 func TestBalanceOfRejectsShortReturn(t *testing.T) {
 	r := node(t, func(string, []json.RawMessage) (any, *RPCError) { return "0x", nil })
-	if _, err := r.BalanceOf(t.Context(), SBCAddress, SBCAddress); err == nil {
+	if _, err := r.BalanceOf(t.Context(), BaseSepolia.TokenAddress(), BaseSepolia.TokenAddress()); err == nil {
 		t.Fatal("accepted an empty return (a call to an address with no code)")
 	}
 }
@@ -88,7 +88,7 @@ func TestRPCError(t *testing.T) {
 	}
 }
 
-func TestSBCAmounts(t *testing.T) {
+func TestAmounts(t *testing.T) {
 	for _, c := range []struct {
 		text   string
 		atomic int64
@@ -102,18 +102,18 @@ func TestSBCAmounts(t *testing.T) {
 		{"0.000001", 1, "0.000001"},
 		{"12.340000", 12_340_000, "12.34"},
 	} {
-		got, err := ParseSBC(c.text)
+		got, err := ParseAmount(c.text)
 		if err != nil || got.Int64() != c.atomic {
-			t.Errorf("ParseSBC(%q) = %v %v, want %d", c.text, got, err, c.atomic)
+			t.Errorf("ParseAmount(%q) = %v %v, want %d", c.text, got, err, c.atomic)
 			continue
 		}
-		if f := FormatSBC(got); f != c.format {
-			t.Errorf("FormatSBC(%d) = %q, want %q", c.atomic, f, c.format)
+		if f := FormatAmount(got); f != c.format {
+			t.Errorf("FormatAmount(%d) = %q, want %q", c.atomic, f, c.format)
 		}
 	}
 	for _, bad := range []string{"", ".", "0.0000001", "-1", "1e3", "1.2.3", "abc"} {
-		if v, err := ParseSBC(bad); err == nil {
-			t.Errorf("ParseSBC(%q) = %v, want an error", bad, v)
+		if v, err := ParseAmount(bad); err == nil {
+			t.Errorf("ParseAmount(%q) = %v, want an error", bad, v)
 		}
 	}
 }

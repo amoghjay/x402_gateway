@@ -3,8 +3,9 @@
 # a 402 in place of the response, an unclear one a 503. The controller gives these
 # routes a 10 s Envoy messageTimeout (300 ms on an Async route).
 #
-# Same price and seller as the demo route, so the only difference under test is when
-# the money moves, and on which chain.
+# Same price, seller and chain as the demo route (Base Sepolia, Circle's test USDC from
+# https://faucet.circle.com, settled through the x402 Foundation's public test
+# facilitator): a route of its own for the Sync drills.
 apiVersion: x402.dev/v1alpha1
 kind: PaymentPolicy
 metadata:
@@ -13,16 +14,15 @@ metadata:
 spec:
   targetRef:
     name: httpbin-sync
-  network: testnet
-  price: "1000" # atomic units: 0.001 SBC
-  payTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4" # seller-testnet
+  network: base-sepolia
+  price: "1000" # atomic units: 0.001 USDC
+  payTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4"
   captureMode: Sync
   description: "httpbin, one call, settled before the response is released"
   mimeType: application/json
 ---
-# The same on Base Sepolia: priced in Circle's test USDC, settled through the x402
-# Foundation's public test facilitator. The seller address is the same key on a
-# different chain; test USDC comes from https://faucet.circle.com.
+# A second drill route with the same terms, kept so drills that run two routes side by
+# side (tools/drills) still have both.
 apiVersion: x402.dev/v1alpha1
 kind: PaymentPolicy
 metadata:

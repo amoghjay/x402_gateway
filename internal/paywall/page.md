@@ -11,16 +11,8 @@
 {{- end}}
 
 ## Pay
-{{if .Commands}}
-radius-cli pays it in one command: it signs the payment, retries the request and prints the response.
 
-```sh
-{{range .Commands}}{{md .}}
-{{end -}}
-```
-{{- else}}
-radius-cli pays none of the options here. Any x402 v2 client pays it: it reads the `PAYMENT-REQUIRED` header, signs one of the offered terms and retries.
-{{- end}}
+Any x402 v2 client pays it: it reads the `PAYMENT-REQUIRED` header, signs one of the offered terms and retries.
 
 ## Steps
 

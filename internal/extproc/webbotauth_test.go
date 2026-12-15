@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // The RFC 9421 B.1.4 test key.
@@ -47,7 +47,7 @@ func agentStore(t *testing.T) *pricing.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), radius.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

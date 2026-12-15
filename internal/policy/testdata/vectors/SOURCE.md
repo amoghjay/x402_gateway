@@ -61,6 +61,8 @@ runner.
 }
 ```
 
-`../three_options.json` is not a vector: it is a document compiled by the Platform on
-2026-11-20 for a test project (ids and the seller address replaced), with one made-up field
-added to an option, to check that three options with `extra` load and pass through untouched.
+`../three_options.json` is not a vector: it is a hand-written document in the compiled
+format, with made-up ids and addresses and one made-up field added to an option, to check
+that three options with `extra` load and pass through untouched. Its options are test USDC
+on Base Sepolia (EIP-3009), a token on a network this build has no profile for (EIP-3009),
+and a second token on Base Sepolia (Permit2).

@@ -41,7 +41,7 @@ policy's route, price and `Accepted` status; `-o yaml` has the reason when it is
 |---|---|
 | `gateway/` | `gateway` namespace; `EnvoyProxy` (LoadBalancer on the reserved IP, proxies on the system pool); `GatewayClass x402`; `Gateway x402` with one HTTP listener that accepts routes only from labelled namespaces |
 | `crd/` | `PaymentPolicy` (`x402.dev/v1alpha1`), generated from `api/v1alpha1` |
-| `demo/` | `demo` namespace (labelled for routes); httpbin on the spot pool; `HTTPRoute httpbin` sending `/` to it and the `PaymentPolicy` that prices it; `HTTPRoute httpbin-unpriced` for `/anything/free`, which has no policy and so never reaches the filter; `httpbin-sync` (`/anything/sync`, Radius testnet) and `httpbin-base` (`/anything/base`, Base Sepolia), both `captureMode: Sync`, for the settle-before-release drills |
+| `demo/` | `demo` namespace (labelled for routes); httpbin on the spot pool; `HTTPRoute httpbin` sending `/` to it and the `PaymentPolicy` that prices it; `HTTPRoute httpbin-unpriced` for `/anything/free`, which has no policy and so never reaches the filter; `httpbin-sync` (`/anything/sync`) and `httpbin-base` (`/anything/base`), both on Base Sepolia with `captureMode: Sync`, for the settle-before-release drills |
 | `demo-platform/` | A route governed by a Radius Platform project: `HTTPRoute httpbin-platform` (`/anything/platform`) and a `PaymentPolicy` with `spec.platform`. Not applied by step 5; it needs your project and a labelled Secret, see [its README](demo-platform/README.md) |
 | `x402-system/` | `x402-system` namespace; Redis as a one-replica StatefulSet on the system pool, AOF (`everysec`) on a 10Gi PVC, behind a headless Service; the filter's ServiceAccount and a Role that can list/watch only the `x402-prices` ConfigMap; the `x402-filter` Deployment (2 replicas, payments on via `-redis`), Service and PodDisruptionBudget; the controller's ServiceAccount, ClusterRole (policies, routes, extension policies) and namespaced Role (the one ConfigMap, the one grant, the Lease), and its Deployment; the `x402-settler` Deployment (no Kubernetes API access) |
 
@@ -53,7 +53,7 @@ itself while Envoy holds the response, and the client gets it, with the transact
 `PAYMENT-RESPONSE`, only if that succeeded. On an Async route (opt-in) the response goes
 out at once, the settlement job goes on the Redis stream, and the settler calls the
 facilitator's `/settle` and logs the explorer link. A keyed RPC URL, when there is one, goes in
-a Secret as `RADIUS_RPC_URL` on both the filter and the settler.
+a Secret as `X402_RPC_URL` on both the filter and the settler.
 
 **Payments charged without a confirmed delivery.** Before a Sync `/settle` the filter
 writes the payment to Redis, and clears it once Envoy has the response or the settle is

@@ -1,6 +1,5 @@
-// Package buyer is the paying side of x402 V2 for Radius: it signs EIP-3009
-// authorizations, drips from the signed testnet faucet, and runs the 402 → pay → 200
-// loop against any x402 server. The CLI in cmd/x402-buyer is a thin wrapper.
+// Package buyer is the paying side of x402 V2: it signs EIP-3009 authorizations and
+// runs the 402 → pay → 200 loop against any x402 server. The CLI in cmd/x402-buyer is a thin wrapper.
 //
 // The key lives in the Wallet, in the caller's process. Nothing here logs it.
 package buyer
@@ -18,8 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
@@ -27,7 +26,7 @@ import (
 // Wallet is a key and the network it pays on.
 type Wallet struct {
 	Key     *evm.PrivateKey
-	Network radius.Profile
+	Network chain.Profile
 	HTTP    *http.Client
 }
 
@@ -70,7 +69,7 @@ func (w *Wallet) Sign(req x402.Requirements, resource *x402.Resource, now time.T
 	if err != nil {
 		return x402.PaymentPayload{}, fmt.Errorf("buyer: offer amount: %w", err)
 	}
-	// validFor <= 0 means the offer's own window, which is what radius-sdk and radius-cli
+	// validFor <= 0 means the offer's own window, which is what x402 client SDKs
 	// sign; a shorter window only shortens the time the settler has to recover a job.
 	window := time.Duration(req.MaxTimeoutSeconds) * time.Second
 	if window <= 0 {
@@ -97,7 +96,7 @@ func (w *Wallet) Sign(req x402.Requirements, resource *x402.Resource, now time.T
 	return x402.PaymentPayload{X402Version: x402.Version, Resource: resource, Accepted: req, Payload: payload}, nil
 }
 
-// Choose picks the offer this wallet can pay: exact, eip3009, SBC, on its network, and
+// Choose picks the offer this wallet can pay: exact, eip3009, its network's token, and
 // no dearer than maxAmount (atomic units; nil means any price).
 func (w *Wallet) Choose(pr x402.PaymentRequired, maxAmount *big.Int) (x402.Requirements, error) {
 	var seen []string
@@ -189,80 +188,6 @@ func (w *Wallet) Pay(ctx context.Context, method, url string, body []byte, heade
 		if s, err := x402.DecodeSettleResponse(h); err == nil {
 			out.Settlement = &s
 		}
-	}
-	return out, nil
-}
-
-// Drip asks the signed testnet faucet for SBC: the first request returns the challenge
-// text, which the wallet signs with personal_sign, and the second carries the
-// signature. The challenge must be exactly the faucet's known sentence; anything else
-// is not signed.
-func (w *Wallet) Drip(ctx context.Context) (DripResult, error) {
-	if w.Network.Faucet == "" {
-		return DripResult{}, fmt.Errorf("buyer: no faucet on %s", w.Network.Name)
-	}
-	addr := w.Address().String()
-	first, err := w.drip(ctx, map[string]string{"address": addr, "token": "SBC"})
-	if err != nil {
-		return DripResult{}, err
-	}
-	if first.Success {
-		return first, nil
-	}
-	if first.Error == nil || first.Error.Code != "signature_required" {
-		return first, fmt.Errorf("buyer: faucet: %s", first.errorText())
-	}
-	want := "Radius Faucet: drip SBC to " + addr
-	if first.Error.Details.Challenge != want {
-		return first, fmt.Errorf("buyer: faucet challenge %q is not the expected text; not signing", first.Error.Details.Challenge)
-	}
-	sig := w.Key.Sign(evm.PersonalHash([]byte(want)))
-	second, err := w.drip(ctx, map[string]string{"address": addr, "token": "SBC", "signature": evm.Hex(sig)})
-	if err != nil {
-		return DripResult{}, err
-	}
-	if !second.Success {
-		return second, fmt.Errorf("buyer: faucet: %s", second.errorText())
-	}
-	return second, nil
-}
-
-// DripResult is the faucet's answer.
-type DripResult struct {
-	Success      bool   `json:"success"`
-	TxHash       string `json:"tx_hash"`
-	RetryAfterMS int64  `json:"retry_after_ms"`
-	Error        *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Details struct {
-			Challenge string `json:"challenge"`
-		} `json:"details"`
-	} `json:"error"`
-}
-
-func (d DripResult) errorText() string {
-	if d.Error == nil {
-		return "no error given"
-	}
-	return d.Error.Code + ": " + d.Error.Message
-}
-
-func (w *Wallet) drip(ctx context.Context, in map[string]string) (DripResult, error) {
-	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.Network.Faucet+"/drip", bytes.NewReader(body))
-	if err != nil {
-		return DripResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := w.client().Do(req)
-	if err != nil {
-		return DripResult{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var out DripResult
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return DripResult{}, fmt.Errorf("buyer: faucet: HTTP %d: %w", resp.StatusCode, err)
 	}
 	return out, nil
 }

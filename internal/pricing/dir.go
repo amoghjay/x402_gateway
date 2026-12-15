@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
 // DirWatcher keeps a Store in step with a directory, for a filter that runs without
@@ -30,7 +30,7 @@ import (
 type DirWatcher struct {
 	Dir      string
 	Keys     KeyStyle
-	Networks []radius.Profile
+	Networks []chain.Profile
 	Store    *Store
 	Log      *slog.Logger
 	Every    time.Duration      // default DefaultDirPoll

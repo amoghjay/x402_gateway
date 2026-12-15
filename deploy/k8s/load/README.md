@@ -4,16 +4,16 @@ Drives the gate from inside the cluster with `x402-load` (`cmd/x402-load`) and c
 paid request against the chain afterwards. Method and results:
 [docs/design/load-test.md](../../../docs/design/load-test.md).
 
-**It spends testnet SBC and loads the shared Radius testnet facilitator.** At the route's
+**It spends test USDC on Base Sepolia and loads the shared public test facilitator.** At the route's
 price of 1 atomic unit, the default paid ramp (5, 10, 15, 20, 30 requests/s, 60 s each,
-about 4,800 payments) costs about 0.0048 SBC, and a 5 min soak at 20/s another 0.006.
+about 4,800 payments) costs about 0.0048 USDC, and a 5 min soak at 20/s another 0.006.
 Every paid request is one `/verify` and one `/settle` at the facilitator, which pays each
 settle's gas, so tell its operators before a run and agree the top step with them.
 
 ## Steps
 
-1. Make and fund the buyer keys on your machine (10 keys, 0.01 SBC each, paid from
-   `~/.x402/buyer-testnet.key`; a key that already holds 0.01 is left alone):
+1. Make and fund the buyer keys on your machine (10 keys, 0.01 USDC each, paid from
+   `~/.x402/buyer-base-sepolia.key`; a key that already holds 0.01 is left alone):
 
    ```sh
    make build

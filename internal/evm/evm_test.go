@@ -1,7 +1,6 @@
 package evm
 
 import (
-	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -129,39 +128,4 @@ func TestPrivateKeyRejects(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-}
-
-// Vectors from eth_account (encode_defunct + sign_message) with the same key.
-func TestPersonalHashAndSign(t *testing.T) {
-	if got := Hex(hashSlice(PersonalHash([]byte("hello")))); got != "0x50b2c43fd39106bafbba0da34fc430e1f91e3c96ea2acee2bc34119f92b37750" {
-		t.Errorf("personal hash of hello: %s", got)
-	}
-	msg := "Radius Faucet: drip SBC to " + vectorAddr
-	h := PersonalHash([]byte(msg))
-	if got := Hex(hashSlice(h)); got != "0x2273ef69c5943ae3de38201d57fb9a937386cffa38033b71d28f4f3fe19bc7b9" {
-		t.Errorf("personal hash of the faucet challenge: %s", got)
-	}
-	pySig, _ := hex.DecodeString("cb4c7097a37ebc581f2753a8b33bf391b575e5b2eb115d4d351f38e15231e3984f72fa4e1a36a6f48092c987e9c440d89625c852e83d8d98073f4d2bcb3d9e771b")
-	if got, err := Recover(h, pySig); err != nil || got.String() != vectorAddr {
-		t.Errorf("eth_account's personal signature recovers to %s, %v", got, err)
-	}
-	k, _ := ParsePrivateKey(vectorKey)
-	if ours := k.Sign(h); !bytesEqual(ours, pySig) {
-		// Both are RFC 6979 deterministic, so they must be byte-identical.
-		t.Errorf("our signature differs from eth_account's:\n ours %x\n  py  %x", ours, pySig)
-	}
-}
-
-func hashSlice(h [32]byte) []byte { return h[:] }
-
-func bytesEqual(a, b []byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }

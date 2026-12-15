@@ -23,8 +23,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
@@ -41,7 +41,7 @@ func loaded(t *testing.T) *pricing.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pricing.Parse(b, radius.Testnet)
+	p, err := pricing.Parse(b, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func exampleTable(t *testing.T) string {
 // withTable loads a table that may have blocked routes, the way the watcher does.
 func withTable(t *testing.T, data string) *pricing.Store {
 	t.Helper()
-	p, _ := pricing.Parse([]byte(data), radius.Testnet)
+	p, _ := pricing.Parse([]byte(data), chain.BaseSepolia)
 	if p == nil {
 		t.Fatal("table rejected whole")
 	}
@@ -203,7 +203,7 @@ func TestPricedRouteGets402(t *testing.T) {
 	for k, want := range map[string]string{
 		"content-type":                  "application/json",
 		"cache-control":                 "no-store",
-		"link":                          `<https://docs.radiustech.xyz/build/x402/>; rel="help"`,
+		"link":                          `<` + chain.BaseSepolia.Docs + `>; rel="help"`,
 		"access-control-expose-headers": "PAYMENT-REQUIRED",
 	} {
 		if h[k] != want {
@@ -214,7 +214,7 @@ func TestPricedRouteGets402(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := radius.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	want := chain.BaseSepolia.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	if pr.Resource.URL != "http://34.173.224.114/get?x=1" || len(pr.Accepts) != 1 || !reflect.DeepEqual(pr.Accepts[0], want) {
 		t.Errorf("payment required %+v", pr)
 	}
@@ -292,7 +292,7 @@ func TestFailsClosed(t *testing.T) {
 		"no table, unpriced":  {pricing.NewStore(), unpriced, 503, "x402_table_not_loaded"},
 		// A broken policy blocks its route: refused, not served free and not paywalled.
 		"policy invalid": {withTable(t, `{"schemaVersion":1,"routes":{},"blocked":{"httproute/demo/httpbin":"price: not atomic units"}}`), priced, 503, "x402_policy_invalid"},
-		"entry on a network this filter does not serve": {withTable(t, strings.Replace(exampleTable(t), "eip155:72344", "eip155:84532", 1)), priced, 503, "x402_policy_invalid"},
+		"entry on a network this filter does not serve": {withTable(t, strings.Replace(exampleTable(t), "eip155:84532", "eip155:99999", 1)), priced, 503, "x402_policy_invalid"},
 	} {
 		stream, _ := dial(t, 0, c.prices, slog.LevelInfo)
 		ir := roundTrip(t, stream, requestHeaders(c.route)).GetImmediateResponse()

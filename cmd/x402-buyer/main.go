@@ -1,15 +1,14 @@
-// Command x402-buyer is the paying side of x402 V2 on Radius, for testing the gateway.
+// Command x402-buyer is the paying side of x402 v2, for testing the gateway.
 //
 //	x402-buyer keygen                          make a key file and print its address
 //	x402-buyer address                         print the wallet address
-//	x402-buyer drip                            fund the wallet from the signed testnet faucet
-//	x402-buyer balance [ADDRESS]               SBC balance of the wallet, or of ADDRESS
+//	x402-buyer balance [ADDRESS]               token balance of the wallet, or of ADDRESS
 //	x402-buyer settle -pay-to A -amount 0.001  sign, verify locally, then the facilitator's
 //	                                           /verify and /settle, and check the chain
 //	x402-buyer pay [-max 0.01] URL             request URL, pay its 402, print the answer
 //
 // The key is read from -key (default $X402_BUYER_KEY_FILE, else ~/.x402/buyer-<network>.key)
-// and never printed. Mainnet needs -allow-mainnet on every command that spends.
+// and never printed. A mainnet needs -allow-mainnet on every command that spends.
 package main
 
 import (
@@ -26,9 +25,9 @@ import (
 
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
@@ -38,8 +37,7 @@ const usage = `usage: x402-buyer <command> [flags]
 commands:
   keygen            make a key file and print its address
   address           print the wallet address
-  drip              fund the wallet from the signed testnet faucet
-  balance [ADDR]    SBC balance of the wallet, or of ADDR
+  balance [ADDR]    token balance of the wallet, or of ADDR
   settle            pay -pay-to through the facilitator directly (the M2 done-check)
   pay URL           request URL, pay its 402, print the answer
   sign URL          request URL and print the PAYMENT-SIGNATURE that pays its 402 (for replay tests)
@@ -54,7 +52,7 @@ func main() {
 		os.Exit(2)
 	}
 	cmds := map[string]func([]string) error{
-		"keygen": keygen, "address": address, "drip": drip, "balance": balance,
+		"keygen": keygen, "address": address, "balance": balance,
 		"settle": settle, "pay": pay, "sign": sign,
 		"version": func([]string) error { fmt.Println(buildinfo.Version); return nil },
 	}
@@ -82,25 +80,25 @@ type common struct {
 
 func newCommon(name string) *common {
 	c := &common{fs: flag.NewFlagSet(name, flag.ContinueOnError)}
-	c.fs.StringVar(&c.network, "network", "testnet", "testnet or mainnet")
+	c.fs.StringVar(&c.network, "network", chain.BaseSepolia.Name, "the network to pay on")
 	c.fs.StringVar(&c.keyFile, "key", os.Getenv("X402_BUYER_KEY_FILE"), "key file (default ~/.x402/buyer-<network>.key)")
-	c.fs.BoolVar(&c.allowMainnet, "allow-mainnet", false, "allow spending real SBC on mainnet")
+	c.fs.BoolVar(&c.allowMainnet, "allow-mainnet", false, "allow spending real money on a mainnet")
 	c.fs.DurationVar(&c.timeout, "timeout", 30*time.Second, "limit for the whole command")
 	return c
 }
 
-func (c *common) parse(args []string) (radius.Profile, error) {
+func (c *common) parse(args []string) (chain.Profile, error) {
 	if err := c.fs.Parse(args); err != nil {
-		return radius.Profile{}, err
+		return chain.Profile{}, err
 	}
-	p, err := radius.Lookup(c.network)
+	p, err := chain.Lookup(c.network)
 	if err != nil {
-		return radius.Profile{}, err
+		return chain.Profile{}, err
 	}
 	if c.keyFile == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return radius.Profile{}, err
+			return chain.Profile{}, err
 		}
 		c.keyFile = filepath.Join(home, ".x402", "buyer-"+p.Name+".key")
 	}
@@ -108,9 +106,9 @@ func (c *common) parse(args []string) (radius.Profile, error) {
 }
 
 // spends refuses mainnet unless the caller said so.
-func (c *common) spends(p radius.Profile) error {
-	if p.Name == radius.Mainnet.Name && !c.allowMainnet {
-		return errors.New("this spends real SBC on mainnet; pass -allow-mainnet if you mean it")
+func (c *common) spends(p chain.Profile) error {
+	if !p.Testnet && !c.allowMainnet {
+		return errors.New("this spends real money on " + p.Display + "; pass -allow-mainnet if you mean it")
 	}
 	return nil
 }
@@ -119,7 +117,7 @@ func (c *common) context() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), c.timeout)
 }
 
-func (c *common) wallet(p radius.Profile) (*buyer.Wallet, error) {
+func (c *common) wallet(p chain.Profile) (*buyer.Wallet, error) {
 	b, err := os.ReadFile(c.keyFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no key at %s; run x402-buyer keygen first", c.keyFile)
@@ -137,7 +135,7 @@ func (c *common) wallet(p radius.Profile) (*buyer.Wallet, error) {
 	return &buyer.Wallet{Key: k, Network: p, HTTP: &http.Client{}}, nil
 }
 
-func rpcFor(p radius.Profile) *radius.RPC { return &radius.RPC{URL: p.RPC, HTTP: &http.Client{}} }
+func rpcFor(p chain.Profile) *chain.RPC { return &chain.RPC{URL: p.RPC, HTTP: &http.Client{}} }
 
 func keygen(args []string) error {
 	c := newCommon("keygen")
@@ -184,29 +182,6 @@ func address(args []string) error {
 	return nil
 }
 
-func drip(args []string) error {
-	c := newCommon("drip")
-	p, err := c.parse(args)
-	if err != nil {
-		return err
-	}
-	w, err := c.wallet(p)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := c.context()
-	defer cancel()
-	res, err := w.Drip(ctx)
-	if err != nil {
-		if res.RetryAfterMS > 0 {
-			return fmt.Errorf("%w (retry after %s)", err, time.Duration(res.RetryAfterMS)*time.Millisecond)
-		}
-		return err
-	}
-	fmt.Printf("dripped SBC to %s\ntx %s\n", w.Address(), p.TxURL(res.TxHash))
-	return nil
-}
-
 func balance(args []string) error {
 	c := newCommon("balance")
 	p, err := c.parse(args)
@@ -236,14 +211,14 @@ func balance(args []string) error {
 }
 
 // settle is the M2 done-check: one payment signed by our buyer, accepted by our own
-// verifier, then verified and settled by the Radius facilitator, and the transfer seen
+// verifier, then verified and settled by the facilitator, and the transfer seen
 // on chain. No server of ours is involved yet; that is M3.
 func settle(args []string) error {
 	c := newCommon("settle")
 	payTo := c.fs.String("pay-to", "", "recipient address (required)")
-	amount := c.fs.String("amount", "0.001", "price in SBC")
+	amount := c.fs.String("amount", "0.001", "price in the network's token")
 	maxTimeout := c.fs.Int("max-timeout", 300, "the requirement's maxTimeoutSeconds")
-	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as radius clients sign)")
+	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as x402 clients sign)")
 	verifyOnly := c.fs.Bool("verify-only", false, "stop after the facilitator's /verify; nothing is spent")
 	p, err := c.parse(args)
 	if err != nil {
@@ -258,7 +233,7 @@ func settle(args []string) error {
 	if err != nil {
 		return fmt.Errorf("-pay-to: %w", err)
 	}
-	atomic, err := radius.ParseSBC(*amount)
+	atomic, err := chain.ParseAmount(*amount)
 	if err != nil {
 		return err
 	}
@@ -276,7 +251,7 @@ func settle(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("payer   %s\npayTo   %s\namount  %s SBC (%s atomic) on %s\n", w.Address(), to, radius.FormatSBC(atomic), atomic, p.Network())
+	fmt.Printf("payer   %s\npayTo   %s\namount  %s (%s atomic) on %s\n", w.Address(), to, chain.FormatAmount(atomic), atomic, p.Network())
 
 	t0 := time.Now()
 	res, err := verify.Verify(now, req, w.Domain(), pp)
@@ -295,7 +270,7 @@ func settle(args []string) error {
 		return err
 	}
 	if payerBefore.Cmp(atomic) < 0 {
-		fmt.Printf("warning: payer holds %s SBC, less than the amount; expect insufficient_funds (run drip)\n", radius.FormatSBC(payerBefore))
+		fmt.Printf("warning: payer holds %s, less than the amount; expect insufficient_funds\n", chain.FormatAmount(payerBefore))
 	}
 
 	fac := &facilitator.Client{URL: p.Facilitator, HTTP: &http.Client{}}
@@ -335,9 +310,9 @@ func settle(args []string) error {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("on chain             payer -%s SBC, payTo +%s SBC\n",
-				radius.FormatSBC(new(big.Int).Sub(payerBefore, payerAfter)),
-				radius.FormatSBC(new(big.Int).Sub(toAfter, toBefore)))
+			fmt.Printf("on chain             payer -%s, payTo +%s\n",
+				chain.FormatAmount(new(big.Int).Sub(payerBefore, payerAfter)),
+				chain.FormatAmount(new(big.Int).Sub(toAfter, toBefore)))
 			return nil
 		}
 		select {
@@ -366,8 +341,8 @@ func pay(args []string) error {
 	c := newCommon("pay")
 	method := c.fs.String("X", http.MethodGet, "HTTP method")
 	data := c.fs.String("d", "", "request body")
-	maxSBC := c.fs.String("max", "0.01", "refuse an offer above this many SBC")
-	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as radius clients sign)")
+	maxAmount := c.fs.String("max", "0.01", "refuse an offer above this much of the token")
+	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as x402 clients sign)")
 	headers := headerFlag{}
 	c.fs.Var(headers, "H", "extra request header, repeatable")
 	p, err := c.parse(args)
@@ -380,7 +355,7 @@ func pay(args []string) error {
 	if err := c.spends(p); err != nil {
 		return err
 	}
-	limit, err := radius.ParseSBC(*maxSBC)
+	limit, err := chain.ParseAmount(*maxAmount)
 	if err != nil {
 		return err
 	}
@@ -402,11 +377,11 @@ func pay(args []string) error {
 	// The answer's body goes to stdout so it can be piped; everything else to stderr.
 	if out.Paid.Amount != "" {
 		amount, _ := evm.ParseUint256(out.Paid.Amount)
-		symbol := "SBC"
-		if p, err := radius.ByNetwork(out.Paid.Network); err == nil {
+		symbol := "tokens"
+		if p, err := chain.ByNetwork(out.Paid.Network); err == nil {
 			symbol = p.Token.Symbol
 		}
-		fmt.Fprintf(os.Stderr, "paid %s %s to %s on %s\n", radius.FormatSBC(amount), symbol, out.Paid.PayTo, out.Paid.Network)
+		fmt.Fprintf(os.Stderr, "paid %s %s to %s on %s\n", chain.FormatAmount(amount), symbol, out.Paid.PayTo, out.Paid.Network)
 	} else {
 		fmt.Fprintln(os.Stderr, "no 402; nothing paid")
 	}
@@ -436,8 +411,8 @@ func pay(args []string) error {
 func sign(args []string) error {
 	c := newCommon("sign")
 	method := c.fs.String("X", http.MethodGet, "HTTP method")
-	maxSBC := c.fs.String("max", "0.01", "refuse an offer above this many SBC")
-	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as radius clients sign)")
+	maxAmount := c.fs.String("max", "0.01", "refuse an offer above this much of the token")
+	validFor := c.fs.Duration("valid-for", 0, "how long the signature stays valid (0 = the offer's maxTimeoutSeconds, as x402 clients sign)")
 	p, err := c.parse(args)
 	if err != nil {
 		return err
@@ -448,7 +423,7 @@ func sign(args []string) error {
 	if err := c.spends(p); err != nil {
 		return err
 	}
-	limit, err := radius.ParseSBC(*maxSBC)
+	limit, err := chain.ParseAmount(*maxAmount)
 	if err != nil {
 		return err
 	}

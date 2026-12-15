@@ -34,7 +34,7 @@ import (
 // seller one backend call, never a response.
 //
 // Replay needs one more step. A facilitator may answer /settle for a payment that has
-// already settled with success and the old transaction (Radius testnet does: seen on
+// already settled with success and the old transaction (one we ran against did: seen on
 // 2026-11-19, a payment settled outside the gate and then sent through it was released).
 // So a successful /settle does not prove this request paid. The filter therefore reads
 // authorizationState first: a nonce already used on chain is a replay and gets a 402

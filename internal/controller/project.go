@@ -21,8 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // fieldManager names this controller in each object's managedFields.
@@ -58,7 +58,7 @@ func eepName(pp *v1alpha1.PaymentPolicy) string { return "x402-" + pp.Name }
 // captureMode) are copied as they are; the API server has filled them in by the time the
 // controller sees the object.
 func routeOf(pp *v1alpha1.PaymentPolicy) (pricing.Route, error) {
-	p, err := radius.Lookup(pp.Spec.Network)
+	p, err := chain.Lookup(pp.Spec.Network)
 	if err != nil {
 		return pricing.Route{}, err
 	}
@@ -84,7 +84,7 @@ func routeOf(pp *v1alpha1.PaymentPolicy) (pricing.Route, error) {
 // controller accepts is one the filter will load. The schema has already refused the
 // obvious mistakes; this catches the rest (a network the filter does not charge on, the
 // zero address) with the same wording the filter would log.
-func validate(pp *v1alpha1.PaymentPolicy, networks []radius.Profile) error {
+func validate(pp *v1alpha1.PaymentPolicy, networks []chain.Profile) error {
 	r, err := routeOf(pp)
 	if err != nil {
 		return err
@@ -103,7 +103,7 @@ func noPolicy(p *v1alpha1.Platform) string {
 
 // tableJSON is the price table: the accepted routes priced, and the routes whose policy
 // is invalid blocked. Validated as the filter would; any error refuses it.
-func tableJSON(routes map[string]pricing.Route, blocked map[string]string, platform map[string]pricing.PlatformRoute, keys pricing.KeyStyle, networks []radius.Profile) ([]byte, error) {
+func tableJSON(routes map[string]pricing.Route, blocked map[string]string, platform map[string]pricing.PlatformRoute, keys pricing.KeyStyle, networks []chain.Profile) ([]byte, error) {
 	if routes == nil {
 		routes = map[string]pricing.Route{} // "routes": {} rather than null
 	}
@@ -174,7 +174,7 @@ func requestAttributes(pp *v1alpha1.PaymentPolicy) []any {
 }
 
 // messageTimeout is Envoy's per-message budget for the route. Async: 300 ms, raised from
-// the 200 ms default on 2026-11-04 (the testnet RPC answered in 130-270 ms on the first
+// the 200 ms default on 2026-11-04 (the RPC we ran against answered in 130-270 ms on the first
 // live run, and the filter's own request deadline, 250 ms, must fit under it with the hop
 // to spare). Sync: long enough for the facilitator's /settle on the response phase.
 // Envoy Gateway has one value for both phases, so on a Sync route a hung filter on the

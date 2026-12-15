@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 )
 
@@ -21,11 +22,11 @@ import (
 func validate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	networks := fs.String("networks", "testnet", "comma-separated networks routes may charge on, as the filter's -networks")
+	networks := fs.String("networks", chain.BaseSepolia.Name, "comma-separated networks routes may charge on, as the filter's -networks")
 	routeKeys := fs.String("route-keys", "name", "httproute (Envoy Gateway's names) or name (the route name itself), as the filter's -route-keys")
 	routeFrom := fs.String("route-from", "xds", "xds, metadata or host, as the filter's -route-from; host checks that every key is a host the filter can match")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "usage: x402-filter validate [-networks testnet] [-route-keys name] [-route-from xds] <dir | prices.json>")
+		_, _ = fmt.Fprintln(stderr, "usage: x402-filter validate [-networks "+chain.BaseSepolia.Name+"] [-route-keys name] [-route-from xds] <dir | prices.json>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

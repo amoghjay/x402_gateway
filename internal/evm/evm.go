@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -195,10 +194,4 @@ func (p *PrivateKey) Sign(digest [32]byte) []byte {
 	copy(sig, compact[1:])
 	sig[64] = compact[0] // 27 + recovery id
 	return sig
-}
-
-// PersonalHash is the EIP-191 digest that personal_sign signs:
-// keccak256("\x19Ethereum Signed Message:\n" + len(message) + message).
-func PersonalHash(message []byte) [32]byte {
-	return Keccak256([]byte("\x19Ethereum Signed Message:\n"+strconv.Itoa(len(message))), message)
 }

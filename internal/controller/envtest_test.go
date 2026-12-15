@@ -31,9 +31,9 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/platform"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
 
@@ -110,7 +110,7 @@ func TestReconciler(t *testing.T) {
 		PricesNamespace: "x402-system",
 		PricesName:      "x402-prices",
 		GrantName:       "extension-policies-to-filter",
-		Networks:        []radius.Profile{radius.Testnet},
+		Networks:        []chain.Profile{chain.BaseSepolia},
 		Poller:          poller,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
@@ -200,14 +200,15 @@ func TestReconciler(t *testing.T) {
 		})
 	})
 
-	// A policy the schema allows but this controller refuses (a network it was not
-	// started with). Its route must not go free: the EnvoyExtensionPolicy stays and the
+	// A policy the schema allows but this controller refuses (the zero address as payTo:
+	// the schema checks only its shape). Its route must not go free: the EnvoyExtensionPolicy stays and the
 	// table blocks the route, so the filter answers 503. Fixed, it is priced again.
 	t.Run("invalid policy blocks its route", func(t *testing.T) {
 		h.t = t
 		var pp v1alpha1.PaymentPolicy
 		h.must(c.Get(ctx, client.ObjectKey{Namespace: "shop", Name: "catalog"}, &pp))
-		pp.Spec.Network = "base-sepolia"
+		payTo := pp.Spec.PayTo
+		pp.Spec.PayTo = "0x0000000000000000000000000000000000000000"
 		h.must(c.Update(ctx, &pp))
 		h.eventually("Invalid", func() error { return h.accepted("shop", "catalog", metav1.ConditionFalse, v1alpha1.ReasonInvalid) })
 		h.eventually("route blocked, not priced", func() error {
@@ -218,7 +219,7 @@ func TestReconciler(t *testing.T) {
 			if _, priced := prices.Lookup("httproute/shop/catalog"); priced {
 				return errors.New("still priced")
 			}
-			if why, blocked := prices.Blocked("httproute/shop/catalog"); !blocked || !strings.Contains(why, "not one this filter charges on") {
+			if why, blocked := prices.Blocked("httproute/shop/catalog"); !blocked || !strings.Contains(why, "zero address") {
 				return fmt.Errorf("blocked = %v (%q)", blocked, why)
 			}
 			if _, ok := prices.Lookup("httproute/demo/httpbin"); !ok {
@@ -234,7 +235,7 @@ func TestReconciler(t *testing.T) {
 		}
 
 		h.must(c.Get(ctx, client.ObjectKey{Namespace: "shop", Name: "catalog"}, &pp))
-		pp.Spec.Network = "testnet"
+		pp.Spec.PayTo = payTo
 		h.must(c.Update(ctx, &pp))
 		h.eventually("accepted again", func() error { return h.accepted("shop", "catalog", metav1.ConditionTrue, v1alpha1.ReasonAccepted) })
 		h.eventually("priced again", func() error { return h.table("httproute/demo/httpbin", "httproute/shop/catalog") })
@@ -294,7 +295,7 @@ func TestReconciler(t *testing.T) {
 			{"unit mistake", func(p *v1alpha1.PaymentPolicy) { p.Spec.Price = "0.001" }, "spec.price"},
 			{"short payTo", func(p *v1alpha1.PaymentPolicy) { p.Spec.PayTo = "0xabc" }, "spec.payTo"},
 			{"timeout too long", func(p *v1alpha1.PaymentPolicy) { p.Spec.MaxTimeoutSeconds = 601 }, "spec.maxTimeoutSeconds"},
-			{"mainnet", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = "mainnet" }, "spec.network"},
+			{"network not in the enum", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = "mainnet" }, "spec.network"},
 			{"other kind", func(p *v1alpha1.PaymentPolicy) { p.Spec.TargetRef.Kind = "GRPCRoute" }, "spec.targetRef.kind"},
 		}
 		for _, cs := range cases {
@@ -519,7 +520,7 @@ func policy(ns, name, route, price string) *v1alpha1.PaymentPolicy {
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
 		Spec: v1alpha1.PaymentPolicySpec{
 			TargetRef: v1alpha1.TargetRef{Name: route},
-			Network:   "testnet",
+			Network:   "base-sepolia",
 			Price:     price,
 			PayTo:     "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4",
 		},
@@ -628,7 +629,7 @@ func (h *harness) prices() (*pricing.Prices, error) {
 		return nil, err
 	}
 	data, _, _ := unstructured.NestedString(cm.Object, "data", pricing.ConfigMapKey)
-	return pricing.Parse([]byte(data), radius.Testnet)
+	return pricing.Parse([]byte(data), chain.BaseSepolia)
 }
 
 // table checks the ConfigMap holds exactly these routes and parses as the filter would.

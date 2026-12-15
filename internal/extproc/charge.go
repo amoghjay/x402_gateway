@@ -8,11 +8,11 @@ import (
 
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/paywall"
 	"github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
@@ -30,7 +30,7 @@ import (
 //     replay claim, the option's facilitator's /verify, response held, /settle, release.
 //
 // Keeping a replay claim and a held-payment record goes beyond §6.2, which says a gate keeps
-// no record of payments. It is a stated deviation: the Radius testnet facilitator answered a
+// no record of payments. It is a stated deviation: a facilitator we ran against answered a
 // repeated /settle with success (re-tested 2026-11-20), so the facilitator alone does not
 // stop a replay.
 
@@ -84,7 +84,7 @@ func offersFor(key string, d policy.Decision, table *pricing.Prices) []offer {
 }
 
 // localEntry is the route entry for an option this filter takes itself, or why it does not.
-func localEntry(key string, d policy.Decision, req x402.Requirements, profile radius.Profile, ourToken bool) (*pricing.Entry, string) {
+func localEntry(key string, d policy.Decision, req x402.Requirements, profile chain.Profile, ourToken bool) (*pricing.Entry, string) {
 	switch {
 	case !ourToken:
 		return nil, fmt.Sprintf("this gate does not take %s on %s", req.Asset, req.Network)
@@ -142,9 +142,9 @@ func helpEntry(key string, d policy.Decision, offers []offer) *pricing.Entry {
 	return &pricing.Entry{
 		Key:   key,
 		Route: pricing.Route{Network: first.Network, Price: first.Amount, Asset: first.Asset, PayTo: first.PayTo, Description: d.Description},
-		Network: radius.Profile{
+		Network: chain.Profile{
 			Name: first.Network, Display: first.Network, Docs: "https://x402.org",
-			Token: radius.Token{Symbol: "tokens", Address: first.Asset, Decimals: decimals},
+			Token: chain.Token{Symbol: "tokens", Address: first.Asset, Decimals: decimals},
 		},
 		Price:        price,
 		Requirements: first,
@@ -175,7 +175,7 @@ func (s *Server) platformCharge(ctx context.Context, h map[string]string, st *re
 	}
 	offers := offersFor(key, d, table)
 	// The 402 describes each option by its own network and token, whether or not this
-	// filter takes it itself: radius-cli pays the facilitator-only ones too.
+	// filter takes it itself: an x402 client can pay the facilitator-only ones too.
 	shown := make([]paywall.Offer, len(offers))
 	for i, o := range offers {
 		shown[i] = paywall.NewOffer(o.req, d.Accepts[i].Decimals)

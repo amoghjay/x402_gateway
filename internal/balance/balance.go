@@ -1,4 +1,4 @@
-// Package balance is the payer's SBC balance as the request path sees it: a Redis
+// Package balance is the payer's token balance as the request path sees it: a Redis
 // cache in front of one balanceOf read, shared by every filter replica.
 //
 // The policy, decided from the GKE baseline (a warm read fits the deadline 99.26% of
@@ -32,8 +32,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // Defaults, overridable per Cache.
@@ -65,7 +65,7 @@ type Balance struct {
 // Cache reads balances through Redis.
 type Cache struct {
 	Redis redis.Cmdable
-	RPC   *radius.RPC
+	RPC   *chain.RPC
 	Token evm.Address
 	Log   *slog.Logger
 
