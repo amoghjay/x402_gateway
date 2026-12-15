@@ -1,0 +1,15 @@
+# Headless: its name resolves to every filter pod, so x402-load -metrics scrapes each one
+# and sums them. In x402-system next to the filter; nothing else uses it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: x402-filter-metrics
+  namespace: x402-system
+spec:
+  clusterIP: None
+  selector:
+    app: x402-filter
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics
