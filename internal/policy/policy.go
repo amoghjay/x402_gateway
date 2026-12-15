@@ -23,13 +23,17 @@ import (
 )
 
 // The format versions this package accepts. A document with any other schema is refused whole.
+//
+// SchemaV1 is the name the PaymentPolicy controller writes for the documents it compiles from
+// a policy's own rules. It reads exactly as Schema02 does; only the name differs.
 const (
 	Schema01 = "radius.policy/0.1"
 	Schema02 = "radius.policy/0.2"
+	SchemaV1 = "x402.dev/policy/v1"
 )
 
 // Schemas lists the accepted format versions, for the README and the startup log line.
-var Schemas = []string{Schema01, Schema02}
+var Schemas = []string{Schema01, Schema02, SchemaV1}
 
 // Closed sets. A document with a value outside one of them is refused: a rule the gate cannot
 // enforce changes what every later rule means, so skipping it is not an option.
@@ -237,7 +241,7 @@ func Parse(data []byte) (*Policy, error) {
 	if err := json.Unmarshal(data, &head); err != nil {
 		return nil, fmt.Errorf("the policy is not JSON: %w", err)
 	}
-	if head.Schema != Schema01 && head.Schema != Schema02 {
+	if !contains(Schemas, head.Schema) {
 		return nil, fmt.Errorf("schema %q is not one this gate accepts (%s)", head.Schema, strings.Join(Schemas, ", "))
 	}
 	var p Policy
