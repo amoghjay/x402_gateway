@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
@@ -21,10 +21,10 @@ const (
 var (
 	now    = time.Unix(1_800_000_000, 0)
 	domain = func() eip3009.Domain {
-		c, _ := evm.ParseAddress(radius.SBC)
-		return eip3009.Domain{Name: radius.SBCName, Version: radius.SBCVersion, ChainID: radius.Testnet.ChainID, VerifyingContract: c}
+		c, _ := evm.ParseAddress(chain.SBC)
+		return eip3009.Domain{Name: chain.SBCName, Version: chain.SBCVersion, ChainID: chain.Testnet.ChainID, VerifyingContract: c}
 	}()
-	route = radius.Testnet.ExactRequirements("1000", payTo, 300)
+	route = chain.Testnet.ExactRequirements("1000", payTo, 300)
 )
 
 // sign builds a PaymentPayload for route, signed by key, with the given authorization
@@ -111,7 +111,7 @@ func TestRefusals(t *testing.T) {
 	}
 	pricier := route
 	pricier.Amount = "2000"
-	elsewhere := radius.Testnet.ExactRequirements("1000", "0x857b06519E91e3A54538791bDbb0E22373e36b66", 300)
+	elsewhere := chain.Testnet.ExactRequirements("1000", "0x857b06519E91e3A54538791bDbb0E22373e36b66", 300)
 
 	cases := map[string]struct {
 		route x402.Requirements
@@ -184,7 +184,7 @@ func TestRouteRequirementsAreTheTerms(t *testing.T) {
 	// A payment signed for a different (cheaper) route is refused against this route
 	// even though it echoes its own terms consistently: the route decides.
 	k := key(t)
-	cheap := radius.Testnet.ExactRequirements("1", payTo, 300)
+	cheap := chain.Testnet.ExactRequirements("1", payTo, 300)
 	pp := sign(t, k, cheap, 1, 0, now.Unix()+60)
 	if _, err := Verify(now, route, domain, pp); Reason(err) != x402.ReasonValueMismatch {
 		t.Errorf("cheap echo accepted: %v", err)

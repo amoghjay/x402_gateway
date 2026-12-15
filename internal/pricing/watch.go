@@ -16,9 +16,9 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	compiledpolicy "github.com/amoghjay/x402_gateway/internal/policy"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
 
@@ -41,7 +41,7 @@ type Watcher struct {
 	Client    corev1client.ConfigMapsGetter
 	Namespace string
 	Name      string
-	Networks  []radius.Profile // networks a route may charge on; see Parse
+	Networks  []chain.Profile // networks a route may charge on; see Parse
 	Store     *Store
 	Log       *slog.Logger
 
@@ -97,7 +97,7 @@ func (w *Watcher) apply(obj any) {
 // one cannot be read. The files are a ConfigMap's keys (Watcher) or a directory's files
 // (DirWatcher); both come through here, so the two sources behave the same. A nil table
 // means prices.json is missing or unreadable; otherwise err names any blocked routes.
-func Build(data map[string]string, prev *Prices, keys KeyStyle, networks []radius.Profile, log *slog.Logger) (*Prices, error) {
+func Build(data map[string]string, prev *Prices, keys KeyStyle, networks []chain.Profile, log *slog.Logger) (*Prices, error) {
 	raw, ok := data[ConfigMapKey]
 	if !ok {
 		return nil, errors.New("no " + ConfigMapKey)
@@ -114,7 +114,7 @@ func Build(data map[string]string, prev *Prices, keys KeyStyle, networks []radiu
 // load builds a table and puts it in force, or keeps the last good one: the controller
 // (or whoever writes the files) being down or wrong must not make priced routes free. It
 // reports whether a table was stored.
-func load(store *Store, data map[string]string, keys KeyStyle, networks []radius.Profile, log *slog.Logger) bool {
+func load(store *Store, data map[string]string, keys KeyStyle, networks []chain.Profile, log *slog.Logger) bool {
 	p, err := Build(data, store.Load(), keys, networks, log)
 	if p == nil {
 		metrics.PriceTableRejected()

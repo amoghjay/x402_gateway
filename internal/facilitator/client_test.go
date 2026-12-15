@@ -8,12 +8,12 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/metrics/metricstest"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-var req = radius.Testnet.ExactRequirements("1000", "0x209693Bc6afc0C5328bA36FaF03C514EF312287C", 300)
+var req = chain.Testnet.ExactRequirements("1000", "0x209693Bc6afc0C5328bA36FaF03C514EF312287C", 300)
 
 // echo is a facilitator that checks the request body and answers with out.
 func echo(t *testing.T, path string, status int, out string) *Client {
@@ -76,11 +76,11 @@ func TestSupported(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/supported" {
 			t.Errorf("%s %s", r.Method, r.URL.Path)
 		}
-		_, _ = rw.Write([]byte(`{"kinds":[{"x402Version":2,"scheme":"exact","network":"eip155:72344","asset":"` + radius.SBC + `","extra":{"assetTransferMethod":"eip3009"}}],"extensions":[],"signers":{}}`))
+		_, _ = rw.Write([]byte(`{"kinds":[{"x402Version":2,"scheme":"exact","network":"eip155:72344","asset":"` + chain.SBC + `","extra":{"assetTransferMethod":"eip3009"}}],"extensions":[],"signers":{}}`))
 	}))
 	defer srv.Close()
 	got, err := (&Client{URL: srv.URL}).Supported(t.Context())
-	if err != nil || len(got.Kinds) != 1 || got.Kinds[0].Network != radius.Testnet.Network() || got.Kinds[0].Extra.AssetTransferMethod != x402.TransferEIP3009 {
+	if err != nil || len(got.Kinds) != 1 || got.Kinds[0].Network != chain.Testnet.Network() || got.Kinds[0].Extra.AssetTransferMethod != x402.TransferEIP3009 {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

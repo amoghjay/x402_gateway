@@ -17,7 +17,7 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
 const ns, name = "x402-system", "x402-prices"
@@ -66,7 +66,7 @@ func TestWatcher(t *testing.T) {
 	store := NewStore()
 	events := make(chan bool, 10)
 	w := &Watcher{
-		Client: client, Namespace: ns, Name: name, Networks: []radius.Profile{radius.Testnet},
+		Client: client, Namespace: ns, Name: name, Networks: []chain.Profile{chain.Testnet},
 		Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		notify: func(ok bool) { events <- ok },
 	}

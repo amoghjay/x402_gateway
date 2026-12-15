@@ -14,9 +14,9 @@ import (
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
@@ -52,15 +52,15 @@ func setupCharge(t *testing.T, opts ...func(*Payments)) (*paid, *fakeFacilitator
 	f := newFakeFacilitator()
 	srv := httptest.NewTLSServer(f.handler())
 	t.Cleanup(srv.Close)
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), radius.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.LoadPolicies(map[string]string{pricing.PolicyKey(platformProject): chargeDoc(t, srv.URL)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	store := pricing.NewStore()
 	store.Set(p)
-	pd := setupWith(t, 5000, 0, store, func(pay *Payments, node *radius.RPC) {
-		pay.RPCs = map[string]*radius.RPC{radius.Testnet.Network(): node}
+	pd := setupWith(t, 5000, 0, store, func(pay *Payments, node *chain.RPC) {
+		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
 		pay.FacilitatorHTTP = srv.Client() // trusts the test server's certificate
 		pay.ConfirmWait = 300 * time.Millisecond
 		for _, o := range opts {

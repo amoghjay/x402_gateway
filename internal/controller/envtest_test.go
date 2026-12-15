@@ -31,9 +31,9 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/platform"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
 
@@ -110,7 +110,7 @@ func TestReconciler(t *testing.T) {
 		PricesNamespace: "x402-system",
 		PricesName:      "x402-prices",
 		GrantName:       "extension-policies-to-filter",
-		Networks:        []radius.Profile{radius.Testnet},
+		Networks:        []chain.Profile{chain.Testnet},
 		Poller:          poller,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
@@ -628,7 +628,7 @@ func (h *harness) prices() (*pricing.Prices, error) {
 		return nil, err
 	}
 	data, _, _ := unstructured.NestedString(cm.Object, "data", pricing.ConfigMapKey)
-	return pricing.Parse([]byte(data), radius.Testnet)
+	return pricing.Parse([]byte(data), chain.Testnet)
 }
 
 // table checks the ConfigMap holds exactly these routes and parses as the filter would.

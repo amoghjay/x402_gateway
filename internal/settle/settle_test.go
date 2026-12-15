@@ -19,10 +19,10 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics/metricstest"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/x402"
@@ -88,8 +88,8 @@ func setup(t *testing.T) *fixture {
 	fac.answer(200, `{"success":true,"transaction":"0xabc","network":"eip155:72344","payer":"0x1"}`)
 	facSrv := httptest.NewServer(fac)
 	t.Cleanup(facSrv.Close)
-	chain := &fakeChain{}
-	chainSrv := httptest.NewServer(chain)
+	fc := &fakeChain{}
+	chainSrv := httptest.NewServer(fc)
 	t.Cleanup(chainSrv.Close)
 
 	client := rdb.Settler(mr.Addr(), 100*time.Millisecond)
@@ -99,8 +99,8 @@ func setup(t *testing.T) *fixture {
 	key, _ := evm.GeneratePrivateKey()
 	s := &Settler{
 		Redis:        client,
-		Facilitators: map[string]*facilitator.Client{radius.Testnet.Network(): {URL: facSrv.URL, HTTP: facSrv.Client()}},
-		RPCs:         map[string]*radius.RPC{radius.Testnet.Network(): {URL: chainSrv.URL, HTTP: chainSrv.Client()}},
+		Facilitators: map[string]*facilitator.Client{chain.Testnet.Network(): {URL: facSrv.URL, HTTP: facSrv.Client()}},
+		RPCs:         map[string]*chain.RPC{chain.Testnet.Network(): {URL: chainSrv.URL, HTTP: chainSrv.Client()}},
 		Reserve:      store,
 		Log:          slog.New(slog.NewJSONHandler(logs, nil)),
 		Consumer:     "settler-test",
@@ -111,13 +111,13 @@ func setup(t *testing.T) *fixture {
 	if err := s.ensureGroup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{t: t, redis: mr, fac: fac, chain: chain, store: store, s: s, logs: logs, w: &buyer.Wallet{Key: key, Network: radius.Testnet}, ctx: ctx}
+	return &fixture{t: t, redis: mr, fac: fac, chain: fc, store: store, s: s, logs: logs, w: &buyer.Wallet{Key: key, Network: chain.Testnet}, ctx: ctx}
 }
 
 // capture puts one job on the stream as the filter would, with its reservation.
 func (f *fixture) capture(validFor time.Duration) reserve.Job {
 	f.t.Helper()
-	terms := radius.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	terms := chain.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	pp, err := f.w.Sign(terms, nil, time.Now(), validFor)
 	if err != nil {
 		f.t.Fatal(err)
@@ -131,7 +131,7 @@ func (f *fixture) capture(validFor time.Duration) reserve.Job {
 	}
 	job := reserve.Job{
 		PaymentID: evm.Hex(nonce[:]), Payer: f.w.Address().String(), Route: "httproute/demo/httpbin", Amount: "1000",
-		Network: radius.Testnet.Network(), ValidBefore: time.Now().Add(validFor).Unix(), Payment: hdr,
+		Network: chain.Testnet.Network(), ValidBefore: time.Now().Add(validFor).Unix(), Payment: hdr,
 		Requirements: terms, ServedAt: time.Now(),
 	}
 	if _, err := f.store.Capture(f.ctx, job); err != nil {
@@ -171,7 +171,7 @@ func (f *fixture) outcome(o Outcome) {
 
 func TestSettled(t *testing.T) {
 	f := setup(t)
-	settled := map[string]string{"network": radius.Testnet.Network(), "outcome": string(Settled)}
+	settled := map[string]string{"network": chain.Testnet.Network(), "outcome": string(Settled)}
 	before := metricstest.Value(t, "x402_settler_outcomes_total", settled)
 	f.capture(5 * time.Minute)
 	if f.inflight() != "1000" {
@@ -185,7 +185,7 @@ func TestSettled(t *testing.T) {
 	if got := metricstest.Value(t, "x402_settler_outcomes_total", settled); got != before+1 {
 		t.Errorf("settled outcomes = %v, want %v", got, before+1)
 	}
-	if !strings.Contains(f.logs.String(), radius.Testnet.TxURL("0xabc")) {
+	if !strings.Contains(f.logs.String(), chain.Testnet.TxURL("0xabc")) {
 		t.Error("explorer link not logged")
 	}
 	if n := f.fac.calls.Load(); n != 1 {

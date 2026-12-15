@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // Verdicts for one paid request: what the gate answered against what the chain says.
@@ -52,7 +52,7 @@ func checkCmd(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	p, err := radius.Lookup(*network)
+	p, err := chain.Lookup(*network)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func checkCmd(args []string) error {
 		time.Sleep(wait)
 	}
 
-	rpc := &radius.RPC{URL: *rpcURL, HTTP: &http.Client{Timeout: 10 * time.Second}}
+	rpc := &chain.RPC{URL: *rpcURL, HTTP: &http.Client{Timeout: 10 * time.Second}}
 	used := make([]bool, len(recs))
 	errs := make([]error, len(recs))
 	sem := make(chan struct{}, max(*par, 1))
@@ -114,7 +114,7 @@ func checkCmd(args []string) error {
 	return nil
 }
 
-func nonceUsed(rpc *radius.RPC, p radius.Profile, r record) (bool, error) {
+func nonceUsed(rpc *chain.RPC, p chain.Profile, r record) (bool, error) {
 	payer, err := evm.ParseAddress(r.Payer)
 	if err != nil {
 		return false, err

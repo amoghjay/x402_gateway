@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
@@ -92,7 +92,7 @@ func syncPrices(t *testing.T) *pricing.Store {
 	}
 	tbl["routes"].(map[string]any)["httproute/demo/httpbin"].(map[string]any)["captureMode"] = pricing.CaptureSync
 	b, _ = json.Marshal(tbl)
-	p, err := pricing.Parse(b, radius.Testnet)
+	p, err := pricing.Parse(b, chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +106,9 @@ func setupSync(t *testing.T, settleTimeout time.Duration, opts ...func(*Payments
 	f := newFakeFacilitator()
 	srv := httptest.NewServer(f.handler())
 	t.Cleanup(srv.Close)
-	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *radius.RPC) {
-		pay.Facilitators = map[string]*facilitator.Client{radius.Testnet.Network(): {URL: srv.URL, HTTP: srv.Client()}}
-		pay.RPCs = map[string]*radius.RPC{radius.Testnet.Network(): node}
+	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *chain.RPC) {
+		pay.Facilitators = map[string]*facilitator.Client{chain.Testnet.Network(): {URL: srv.URL, HTTP: srv.Client()}}
+		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
 		pay.SettleTimeout = settleTimeout
 		pay.ConfirmWait = 300 * time.Millisecond // the default would add 2.5 s to every unclear case
 		for _, o := range opts {
@@ -145,7 +145,7 @@ func TestSyncSettlesThenReleases(t *testing.T) {
 	}
 	ext, _ := receipt.Extensions[x402.SettlementExtension].(map[string]any)
 	if !receipt.Success || receipt.Transaction != "0xfeed" || receipt.Payer != p.w.Address().String() ||
-		receipt.Network != radius.Testnet.Network() || ext["status"] != "settled" {
+		receipt.Network != chain.Testnet.Network() || ext["status"] != "settled" {
 		t.Errorf("receipt = %+v", receipt)
 	}
 	if set["cache-control"] != "private, no-store" {
@@ -332,12 +332,12 @@ func TestSyncRedirectIsSettledBeforeRelease(t *testing.T) {
 
 // A Sync route with no facilitator, or no RPC, is refused before the backend is called.
 func TestSyncWithoutAFacilitatorOrRPCFailsClosed(t *testing.T) {
-	fac := map[string]*facilitator.Client{radius.Testnet.Network(): {URL: "http://127.0.0.1:1"}}
-	for name, mod := range map[string]func(*Payments, *radius.RPC){
+	fac := map[string]*facilitator.Client{chain.Testnet.Network(): {URL: "http://127.0.0.1:1"}}
+	for name, mod := range map[string]func(*Payments, *chain.RPC){
 		"neither": nil,
-		"no RPC":  func(pay *Payments, _ *radius.RPC) { pay.Facilitators = fac },
-		"no facilitator": func(pay *Payments, node *radius.RPC) {
-			pay.RPCs = map[string]*radius.RPC{radius.Testnet.Network(): node}
+		"no RPC":  func(pay *Payments, _ *chain.RPC) { pay.Facilitators = fac },
+		"no facilitator": func(pay *Payments, node *chain.RPC) {
+			pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -415,9 +415,9 @@ func TestSyncUnreachableFacilitatorAnswersAtOnce(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	url := gone.URL
 	gone.Close() // nothing listens on this port now: connection refused
-	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *radius.RPC) {
-		pay.Facilitators = map[string]*facilitator.Client{radius.Testnet.Network(): {URL: url, HTTP: &http.Client{}}}
-		pay.RPCs = map[string]*radius.RPC{radius.Testnet.Network(): node}
+	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *chain.RPC) {
+		pay.Facilitators = map[string]*facilitator.Client{chain.Testnet.Network(): {URL: url, HTTP: &http.Client{}}}
+		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
 		pay.ConfirmWait = 5 * time.Second // would show up in the elapsed time if it were used
 	})
 	stream, _ := p.request(p.payment())

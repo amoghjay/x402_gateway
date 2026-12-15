@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // A standalone filter: the table is keyed by envoy.yaml's route names, and a route the
@@ -16,7 +16,7 @@ import (
 func namedTable(t *testing.T) *pricing.Store {
 	t.Helper()
 	b := strings.Replace(exampleTable(t), "httproute/demo/httpbin", "paid", 1)
-	p, err := pricing.ParseKeys([]byte(b), pricing.KeysName, radius.Testnet)
+	p, err := pricing.ParseKeys([]byte(b), pricing.KeysName, chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}

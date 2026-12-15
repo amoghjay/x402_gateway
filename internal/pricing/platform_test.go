@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
 const project = "00000000-0000-4000-8000-0000000000aa" // ../policy/testdata/three_options.json
@@ -61,7 +61,7 @@ func TestParsePlatform(t *testing.T) {
 
 	// A route both priced and on a project is blocked, as neither is clearly meant.
 	both := strings.Replace(string(example(t)), `"routes"`, `"platform":{"httproute/demo/httpbin":{"project":"`+project+`","noPolicy":"deny"}},"routes"`, 1)
-	p, err = Parse([]byte(both), radius.Testnet)
+	p, err = Parse([]byte(both), chain.Testnet)
 	if err == nil {
 		t.Fatal("a route with a price and a project loaded cleanly")
 	}

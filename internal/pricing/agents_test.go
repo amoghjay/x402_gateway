@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
 const agentsProject = "00000000-0000-4000-8000-0000000000aa"
@@ -35,7 +35,7 @@ func agentsTable(t *testing.T, agents string, prev *Prices, origins ...string) *
 		out, _ := json.Marshal(m)
 		doc = string(out)
 	}
-	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/r":{"project":"`+agentsProject+`","noPolicy":"deny"}}}`), radius.Testnet)
+	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/r":{"project":"`+agentsProject+`","noPolicy":"deny"}}}`), chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}

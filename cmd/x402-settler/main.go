@@ -23,9 +23,9 @@ import (
 	"time"
 
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/settle"
@@ -66,9 +66,9 @@ func run(log *slog.Logger, redisAddr, networks, consumer, healthAddr, facilitato
 	if consumer == "" {
 		consumer, _ = os.Hostname()
 	}
-	var nets []radius.Profile
+	var nets []chain.Profile
 	for _, n := range strings.Split(networks, ",") {
-		p, err := radius.Lookup(strings.TrimSpace(n))
+		p, err := chain.Lookup(strings.TrimSpace(n))
 		if err != nil {
 			return err
 		}
@@ -83,9 +83,9 @@ func run(log *slog.Logger, redisAddr, networks, consumer, healthAddr, facilitato
 
 	client := rdb.Settler(redisAddr, settle.DefaultBlock)
 	defer func() { _ = client.Close() }()
-	httpClient := radius.NewHTTPClient()
+	httpClient := chain.NewHTTPClient()
 	facs := map[string]*facilitator.Client{}
-	rpcs := map[string]*radius.RPC{}
+	rpcs := map[string]*chain.RPC{}
 	for _, p := range nets {
 		fu, ru := p.Facilitator, p.RPC
 		if facilitatorURL != "" {
@@ -94,8 +94,8 @@ func run(log *slog.Logger, redisAddr, networks, consumer, healthAddr, facilitato
 		if rpcURL != "" {
 			ru = rpcURL
 		}
-		facs[p.Network()] = &facilitator.Client{URL: fu, HTTP: radius.NewFacilitatorHTTPClient()}
-		rpcs[p.Network()] = &radius.RPC{URL: ru, HTTP: httpClient}
+		facs[p.Network()] = &facilitator.Client{URL: fu, HTTP: chain.NewFacilitatorHTTPClient()}
+		rpcs[p.Network()] = &chain.RPC{URL: ru, HTTP: httpClient}
 	}
 	s := &settle.Settler{
 		Redis: client, Facilitators: facs, RPCs: rpcs, Reserve: &reserve.Store{Redis: client},

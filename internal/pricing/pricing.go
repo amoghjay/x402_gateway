@@ -32,10 +32,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	compiledpolicy "github.com/amoghjay/x402_gateway/internal/policy"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
@@ -130,7 +130,7 @@ type Help struct {
 type Entry struct {
 	Key          string
 	Route        Route
-	Network      radius.Profile
+	Network      chain.Profile
 	Price        *big.Int
 	Requirements x402.Requirements // the one `accepts` offer for this route
 	Domain       eip3009.Domain    // the token's EIP-712 domain, which signatures are recovered against
@@ -144,21 +144,21 @@ type Prices struct {
 	policies map[string]*compiledpolicy.Policy // project → its loaded compiled policy (Watcher)
 	origins  map[string]map[string]bool        // project → the signature_agent origins its policy names
 	agents   map[string]*webbotauth.Directory  // origin → its Web Bot Auth keys (Watcher)
-	networks []radius.Profile                  // the networks this filter charges on, as passed to Parse
+	networks []chain.Profile                   // the networks this filter charges on, as passed to Parse
 }
 
 // Network returns the profile of a network this filter charges on, by CAIP-2 name. It is
 // safe on a nil *Prices.
-func (p *Prices) Network(caip2 string) (radius.Profile, bool) {
+func (p *Prices) Network(caip2 string) (chain.Profile, bool) {
 	if p == nil {
-		return radius.Profile{}, false
+		return chain.Profile{}, false
 	}
 	for _, n := range p.networks {
 		if n.Network() == caip2 {
 			return n, true
 		}
 	}
-	return radius.Profile{}, false
+	return chain.Profile{}, false
 }
 
 // Platform returns the project that governs a route, if one does. It is safe on a nil
@@ -270,13 +270,13 @@ func (p *Prices) Len() int {
 // the table is returned with those routes blocked, together with an error naming each
 // one: a caller that loads tables (the filter) serves it and logs the error; a caller
 // that checks tables (the controller) treats any error as a refusal.
-func Parse(data []byte, networks ...radius.Profile) (*Prices, error) {
+func Parse(data []byte, networks ...chain.Profile) (*Prices, error) {
 	return ParseKeys(data, KeysHTTPRoute, networks...)
 }
 
 // ParseKeys is Parse for a table keyed in the given style: the controller's tables are
 // KeysHTTPRoute, a standalone filter's are KeysName.
-func ParseKeys(data []byte, keys KeyStyle, networks ...radius.Profile) (*Prices, error) {
+func ParseKeys(data []byte, keys KeyStyle, networks ...chain.Profile) (*Prices, error) {
 	// Unmarshal also rejects trailing data after the table.
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
@@ -388,14 +388,14 @@ var projectID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 // ValidateRoute is Parse's check of one route: what the controller runs on a policy
 // before it puts the route in the table.
-func ValidateRoute(key string, r Route, networks ...radius.Profile) error {
+func ValidateRoute(key string, r Route, networks ...chain.Profile) error {
 	_, err := validate(key, r, networks, KeysHTTPRoute)
 	return err
 }
 
 // parseRoute decodes one route strictly (exact key spelling, no unknown fields) and
 // validates it.
-func parseRoute(key string, raw json.RawMessage, networks []radius.Profile, keys KeyStyle) (*Entry, error) {
+func parseRoute(key string, raw json.RawMessage, networks []chain.Profile, keys KeyStyle) (*Entry, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("decode: %w", err)
@@ -447,11 +447,11 @@ func keysOf(obj map[string]json.RawMessage, v any, where string) error {
 // dnsName is a Kubernetes namespace or object name, loosely (RFC 1123 subdomain).
 var dnsName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
-func validate(key string, r Route, networks []radius.Profile, keys KeyStyle) (*Entry, error) {
+func validate(key string, r Route, networks []chain.Profile, keys KeyStyle) (*Entry, error) {
 	if err := keys.check(key); err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(networks, func(p radius.Profile) bool { return p.Network() == r.Network })
+	i := slices.IndexFunc(networks, func(p chain.Profile) bool { return p.Network() == r.Network })
 	if i < 0 {
 		return nil, fmt.Errorf("network %q is not one this filter charges on", r.Network)
 	}

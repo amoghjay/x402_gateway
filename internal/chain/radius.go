@@ -15,7 +15,7 @@
 // explorers and the faucet. Last run green on 2026-10-30. Radius's docs say SBC lacks
 // EIP-3009; the chain says otherwise, so trust the test, not the docs. SBC, Permit2 and the x402 Permit2
 // proxy have identical addresses on both networks.
-package radius
+package chain
 
 import (
 	"fmt"

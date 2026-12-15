@@ -41,9 +41,9 @@ import (
 	"strings"
 	texttemplate "text/template"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
@@ -77,28 +77,28 @@ type Request struct {
 // they are, and what the text needs to describe them. Build one with NewOffer.
 type Offer struct {
 	Requirements x402.Requirements
-	Profile      *radius.Profile // the network's; nil when this build has no profile for it
-	Price        string          // display units, e.g. "0.001"
-	Symbol       string          // "SBC", "USDC"; "tokens" for a token with no profile
-	KnownToken   bool            // the asset is Profile's token
-	RadiusCLI    bool            // radius-cli pays it
-	amount       *big.Rat        // display units, to find the dearest offer; nil if unreadable
+	Profile      *chain.Profile // the network's; nil when this build has no profile for it
+	Price        string         // display units, e.g. "0.001"
+	Symbol       string         // "SBC", "USDC"; "tokens" for a token with no profile
+	KnownToken   bool           // the asset is Profile's token
+	RadiusCLI    bool           // radius-cli pays it
+	amount       *big.Rat       // display units, to find the dearest offer; nil if unreadable
 }
 
 // NewOffer describes one payment option. decimals is the option's own word for its token,
 // used only for a token this build has no profile for. It is bounded: a policy's decimals
 // are not validated, and the price is formatted with them.
 func NewOffer(req x402.Requirements, decimals int) Offer {
-	p, err := radius.ByNetwork(req.Network)
+	p, err := chain.ByNetwork(req.Network)
 	if err != nil {
 		return newOffer(req, nil, decimals)
 	}
 	return newOffer(req, &p, decimals)
 }
 
-func newOffer(req x402.Requirements, p *radius.Profile, decimals int) Offer {
+func newOffer(req x402.Requirements, p *chain.Profile, decimals int) Offer {
 	o := Offer{Requirements: req, Profile: p}
-	tok := radius.Token{Symbol: "tokens", Address: req.Asset, Decimals: min(max(decimals, 0), maxTokenDecimals)}
+	tok := chain.Token{Symbol: "tokens", Address: req.Asset, Decimals: min(max(decimals, 0), maxTokenDecimals)}
 	if p != nil && strings.EqualFold(req.Asset, p.Token.Address) {
 		tok, o.KnownToken = p.Token, true
 	}
@@ -365,7 +365,7 @@ func howToPay(e *pricing.Entry, req Request, offers []Offer) (HowToPay, []string
 	docs := "https://x402.org"
 	switch {
 	case len(commands) > 0:
-		docs = radius.X402Docs
+		docs = chain.X402Docs
 	case first.Profile != nil:
 		docs = first.Profile.Docs
 	}
@@ -406,7 +406,7 @@ func howToPay(e *pricing.Entry, req Request, offers []Offer) (HowToPay, []string
 		return h, nil
 	}
 	h.Steps = []Step{
-		{Do: "install", Run: radius.CLIInstall, Note: "needs Node 22 or later"},
+		{Do: "install", Run: chain.CLIInstall, Note: "needs Node 22 or later"},
 		{Do: "create-wallet", Run: "radius-cli wallet new", Note: "once; the key stays in ~/.radius (set RADIUS_HOME to keep it per project)"},
 	}
 	for i, s := range sides {
@@ -416,7 +416,7 @@ func howToPay(e *pricing.Entry, req Request, offers []Offer) (HowToPay, []string
 		}
 		h.Steps = append(h.Steps, s.fund(), Step{Do: "pay", Run: commands[i], Note: note})
 	}
-	h.SDK = SDK{Package: radius.SDKPackage, Import: radius.SDKImport, Entry: radius.SDKEntry, Note: "a fetch that reads this 402, signs the payment and retries"}
+	h.SDK = SDK{Package: chain.SDKPackage, Import: chain.SDKImport, Entry: chain.SDKEntry, Note: "a fetch that reads this 402, signs the payment and retries"}
 	return h, commands
 }
 
@@ -508,7 +508,7 @@ func cliSides(offers []Offer) []cliSide {
 // paste this, and query strings carry & and ?.
 func (s cliSide) command(method, url string) string {
 	cmd := fmt.Sprintf("radius-cli --network %s wallet pay %s %s", s.name, strings.ToLower(orGET(method)), shellQuote(url))
-	if len(s.chains) > 1 || s.chains[0].Profile.CLINetwork != radius.Testnet.CLINetwork {
+	if len(s.chains) > 1 || s.chains[0].Profile.CLINetwork != chain.Testnet.CLINetwork {
 		names := make([]string, len(s.chains))
 		for i, c := range s.chains {
 			names[i] = c.Profile.CLINetwork
@@ -527,7 +527,7 @@ func (s cliSide) fund() Step {
 	for i, c := range s.chains {
 		need := c.Price + " " + c.Symbol + " on " + c.network()
 		needs = append(needs, need)
-		if faucet == nil && c.Profile.Faucet != "" && c.Profile.CLINetwork == radius.Testnet.CLINetwork {
+		if faucet == nil && c.Profile.Faucet != "" && c.Profile.CLINetwork == chain.Testnet.CLINetwork {
 			faucet = &s.chains[i]
 		} else {
 			others = append(others, need)

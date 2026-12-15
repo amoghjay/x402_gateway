@@ -9,8 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // sample is a policy as the API server hands it to the controller: defaults filled in.
@@ -33,7 +33,7 @@ func sample() *v1alpha1.PaymentPolicy {
 	}
 }
 
-var testnet = []radius.Profile{radius.Testnet}
+var testnet = []chain.Profile{chain.Testnet}
 
 func TestValidate(t *testing.T) {
 	cases := []struct {
@@ -74,7 +74,7 @@ func TestRouteOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := pricing.Route{
-		Network: "eip155:72344", Price: "1000", Asset: radius.SBC,
+		Network: "eip155:72344", Price: "1000", Asset: chain.SBC,
 		PayTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", AssetTransferMethod: "eip3009",
 		MaxTimeoutSeconds: 300, FailureMode: "Closed", CaptureMode: "Async",
 		Description: "httpbin, one call", MimeType: "application/json",

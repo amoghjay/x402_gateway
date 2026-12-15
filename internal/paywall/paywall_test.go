@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
@@ -34,7 +34,7 @@ func entry(t *testing.T, mutate func(*pricing.Route)) *pricing.Entry {
 		tbl.Routes["httproute/demo/httpbin"] = r
 		b, _ = json.Marshal(tbl)
 	}
-	p, err := pricing.Parse(b, radius.Testnet, radius.Mainnet, radius.BaseSepolia)
+	p, err := pricing.Parse(b, chain.Testnet, chain.Mainnet, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestAPIClientGetsJSONWithSteps(t *testing.T) {
 		t.Errorf("steps\n got %q\nwant %q", got, want)
 	}
 	wantOpt := []Option{{
-		Price: "0.001", Asset: "SBC", AssetAddress: radius.SBC, Network: "Radius testnet", NetworkID: "eip155:72344",
+		Price: "0.001", Asset: "SBC", AssetAddress: chain.SBC, Network: "Radius testnet", NetworkID: "eip155:72344",
 		PayTo: e.Requirements.PayTo, Method: "eip3009", PayWith: "radius-cli",
 	}}
 	if !reflect.DeepEqual(info.Options, wantOpt) {
@@ -319,7 +319,7 @@ func TestHelpOverrides(t *testing.T) {
 // Mainnet has no faucet, and the network is still named: a buyer's radius-cli config could
 // otherwise point it at testnet.
 func TestMainnetHasNoFaucet(t *testing.T) {
-	e := entry(t, func(r *pricing.Route) { r.Network = radius.Mainnet.Network(); r.Help = nil })
+	e := entry(t, func(r *pricing.Route) { r.Network = chain.Mainnet.Network(); r.Help = nil })
 	r := render(t, e, Request{Method: http.MethodPost, URL: url})
 	pr := decodeHeader(t, r)
 	if pr.Error != "Payment required: 0.001 SBC on Radius mainnet. Pay with: radius-cli --network mainnet wallet pay post '"+url+"' --threshold 0.001" {
@@ -345,7 +345,7 @@ func TestMainnetHasNoFaucet(t *testing.T) {
 // A chain with no profile is named, if it is well known, instead of shown as CAIP-2.
 func TestPageNamesWellKnownChains(t *testing.T) {
 	reqs := []x402.Requirements{
-		radius.Mainnet.ExactRequirements("1000", seller, 60),
+		chain.Mainnet.ExactRequirements("1000", seller, 60),
 		{Scheme: x402.SchemeExact, Network: "eip155:8453", Amount: "1000", Asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", PayTo: seller, MaxTimeoutSeconds: 60,
 			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferEIP3009, Name: "USD Coin", Version: "2"}},
 	}
@@ -361,7 +361,7 @@ func TestPageNamesWellKnownChains(t *testing.T) {
 // radius-cli pays USDC on Base Sepolia as `--networks base` on its testnet side.
 func TestBaseSepoliaRoutePaysWithRadiusCLI(t *testing.T) {
 	e := entry(t, func(r *pricing.Route) {
-		r.Network, r.Asset, r.Help = radius.BaseSepolia.Network(), radius.BaseSepolia.Token.Address, nil
+		r.Network, r.Asset, r.Help = chain.BaseSepolia.Network(), chain.BaseSepolia.Token.Address, nil
 	})
 	r := render(t, e, cli)
 	cmd := "radius-cli --network testnet wallet pay get '" + url + "' --networks base --threshold 0.001"
@@ -389,12 +389,12 @@ const seller = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 // Base Sepolia by EIP-3009, and SBC on Base Sepolia by Permit2. USDC is dearer here, to
 // show the threshold is the dearest option.
 func threeOptions() []x402.Requirements {
-	sbc := radius.Testnet.ExactRequirements("1000", seller, 60)
+	sbc := chain.Testnet.ExactRequirements("1000", seller, 60)
 	sbc.ExtraRaw = `{"assetTransferMethod":"eip3009","name":"Stable Coin","version":"1","futureExtra":{"kept":true}}`
 	return []x402.Requirements{
 		sbc,
-		radius.BaseSepolia.ExactRequirements("2500", seller, 60),
-		{Scheme: x402.SchemeExact, Network: radius.BaseSepolia.Network(), Amount: "1000", Asset: "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16", PayTo: seller, MaxTimeoutSeconds: 60,
+		chain.BaseSepolia.ExactRequirements("2500", seller, 60),
+		{Scheme: x402.SchemeExact, Network: chain.BaseSepolia.Network(), Amount: "1000", Asset: "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16", PayTo: seller, MaxTimeoutSeconds: 60,
 			Extra: &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2, Name: "Stable Coin", Version: "1"}},
 	}
 }
@@ -480,8 +480,8 @@ func TestThreeOptionsOneCommand(t *testing.T) {
 func TestOffersOnBothSidesGetACommandEach(t *testing.T) {
 	req := cli
 	req.Offers = offers([]x402.Requirements{
-		radius.Mainnet.ExactRequirements("1000", seller, 60),
-		radius.Testnet.ExactRequirements("1000", seller, 60),
+		chain.Mainnet.ExactRequirements("1000", seller, 60),
+		chain.Testnet.ExactRequirements("1000", seller, 60),
 	})
 	r := render(t, entry(t, nil), req)
 	main := "radius-cli --network mainnet wallet pay get '" + url + "' --threshold 0.001"
@@ -544,7 +544,7 @@ func TestOfferBoundsDecimals(t *testing.T) {
 
 // radius-cli pays a network's own token, by EIP-3009 or Permit2; nothing else.
 func TestRadiusCLIPaysOnlyItsTokens(t *testing.T) {
-	usdc := radius.BaseSepolia.ExactRequirements("1000", seller, 60)
+	usdc := chain.BaseSepolia.ExactRequirements("1000", seller, 60)
 	permit2 := usdc
 	permit2.Extra = &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2}
 	other := usdc
@@ -552,7 +552,7 @@ func TestRadiusCLIPaysOnlyItsTokens(t *testing.T) {
 	upto := usdc
 	upto.Scheme = "upto"
 	sbcOnBase := usdc
-	sbcOnBase.Asset = radius.SBC
+	sbcOnBase.Asset = chain.SBC
 	for name, c := range map[string]struct {
 		r    x402.Requirements
 		pays bool
@@ -588,7 +588,7 @@ func TestOurBuyerPaysOurPaywall(t *testing.T) {
 	e := entry(t, nil)
 	pr := decodeHeader(t, render(t, e, cli))
 	key, _ := evm.ParsePrivateKey("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d")
-	w := &buyer.Wallet{Key: key, Network: radius.Testnet}
+	w := &buyer.Wallet{Key: key, Network: chain.Testnet}
 	offer, err := w.Choose(pr, e.Price)
 	if err != nil {
 		t.Fatal(err)

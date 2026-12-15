@@ -56,13 +56,13 @@ import (
 
 	"github.com/amoghjay/x402_gateway/internal/balance"
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/counter"
 	"github.com/amoghjay/x402_gateway/internal/extproc"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	"github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 )
@@ -190,17 +190,17 @@ func run(log *slog.Logger, c config) error {
 	var redisClient *redis.Client
 	if c.redis != "" {
 		redisClient = rdb.RequestPath(c.redis)
-		httpClient := radius.NewHTTPClient()
-		facilitatorHTTP := radius.NewFacilitatorHTTPClient()
+		httpClient := chain.NewHTTPClient()
+		facilitatorHTTP := chain.NewFacilitatorHTTPClient()
 		balances := map[string]*balance.Cache{}
 		facs := map[string]*facilitator.Client{}
-		rpcs := map[string]*radius.RPC{}
+		rpcs := map[string]*chain.RPC{}
 		for _, p := range nets {
 			url := p.RPC
 			if c.rpcURL != "" {
 				url = c.rpcURL
 			}
-			rpc := &radius.RPC{URL: url, HTTP: httpClient}
+			rpc := &chain.RPC{URL: url, HTTP: httpClient}
 			go rpc.KeepWarm(ctx, c.keepalive, log.With("network", p.Name))
 			balances[p.Network()] = &balance.Cache{
 				Redis: redisClient, RPC: rpc, Token: p.TokenAddress(), Log: log,
@@ -267,10 +267,10 @@ func run(log *slog.Logger, c config) error {
 }
 
 // parseNetworks reads -networks: profile names, comma-separated.
-func parseNetworks(v string) ([]radius.Profile, error) {
-	var nets []radius.Profile
+func parseNetworks(v string) ([]chain.Profile, error) {
+	var nets []chain.Profile
 	for _, n := range strings.Split(v, ",") {
-		p, err := radius.Lookup(strings.TrimSpace(n))
+		p, err := chain.Lookup(strings.TrimSpace(n))
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +341,7 @@ func (c config) resolve() (pricing.KeyStyle, extproc.RouteSource, bool, error) {
 
 // watchPrices starts keeping prices in step with the table's source, and names it for the
 // log: the directory, with no Kubernetes; or the ConfigMap, through the API server.
-func (c config) watchPrices(ctx context.Context, log *slog.Logger, nets []radius.Profile, keys pricing.KeyStyle, prices *pricing.Store) (string, error) {
+func (c config) watchPrices(ctx context.Context, log *slog.Logger, nets []chain.Profile, keys pricing.KeyStyle, prices *pricing.Store) (string, error) {
 	if c.pricesDir != "" {
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP)
@@ -413,7 +413,7 @@ func readiness(ctx context.Context, log *slog.Logger, hs *health.Server, flag *a
 // or name=URL pairs that override only the networks they name (a drill points Radius
 // testnet at a slow proxy while Base Sepolia keeps its own facilitator). A name that is
 // not a configured network is an error, so a typo cannot leave the default in place.
-func facilitatorURLs(v string, nets []radius.Profile) (map[string]string, error) {
+func facilitatorURLs(v string, nets []chain.Profile) (map[string]string, error) {
 	out := map[string]string{}
 	if v == "" {
 		return out, nil
@@ -428,7 +428,7 @@ func facilitatorURLs(v string, nets []radius.Profile) (map[string]string, error)
 			out[nets[0].Name] = part
 			continue
 		}
-		if !slices.ContainsFunc(nets, func(p radius.Profile) bool { return p.Name == name }) {
+		if !slices.ContainsFunc(nets, func(p chain.Profile) bool { return p.Name == name }) {
 			return nil, fmt.Errorf("-facilitator-url: %q is not one of the configured networks", name)
 		}
 		if _, dup := out[name]; dup {

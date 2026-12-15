@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
@@ -28,14 +28,14 @@ func wallet(t *testing.T) *Wallet {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Wallet{Key: k, Network: radius.Testnet}
+	return &Wallet{Key: k, Network: chain.Testnet}
 }
 
 // TestSignedPaymentPassesOurVerifier is the buyer and the filter's verifier agreeing on
 // every field: what the buyer signs for an offer is what the verifier accepts for it.
 func TestSignedPaymentPassesOurVerifier(t *testing.T) {
 	w := wallet(t)
-	route := radius.Testnet.ExactRequirements("1000", payTo, 300)
+	route := chain.Testnet.ExactRequirements("1000", payTo, 300)
 	now := time.Now()
 	pp, err := w.Sign(route, &x402.Resource{URL: "https://api.example/data"}, now, time.Minute)
 	if err != nil {
@@ -67,7 +67,7 @@ func TestSignedPaymentPassesOurVerifier(t *testing.T) {
 
 func TestSignCapsValidityAtMaxTimeout(t *testing.T) {
 	w := wallet(t)
-	route := radius.Testnet.ExactRequirements("1000", payTo, 30)
+	route := chain.Testnet.ExactRequirements("1000", payTo, 30)
 	now := time.Now()
 	pp, err := w.Sign(route, nil, now, time.Hour)
 	if err != nil {
@@ -84,12 +84,12 @@ func TestSignCapsValidityAtMaxTimeout(t *testing.T) {
 
 func TestSignRefuses(t *testing.T) {
 	w := wallet(t)
-	good := radius.Testnet.ExactRequirements("1000", payTo, 300)
+	good := chain.Testnet.ExactRequirements("1000", payTo, 300)
 	for name, mutate := range map[string]func(*x402.Requirements){
 		"permit2":      func(r *x402.Requirements) { r.Extra.AssetTransferMethod = x402.TransferPermit2 },
 		"other scheme": func(r *x402.Requirements) { r.Scheme = "upto" },
-		"mainnet":      func(r *x402.Requirements) { r.Network = radius.Mainnet.Network() },
-		"other asset":  func(r *x402.Requirements) { r.Asset = radius.Permit2 },
+		"mainnet":      func(r *x402.Requirements) { r.Network = chain.Mainnet.Network() },
+		"other asset":  func(r *x402.Requirements) { r.Asset = chain.Permit2 },
 		"bad payTo":    func(r *x402.Requirements) { r.PayTo = "0x1234" },
 		"bad amount":   func(r *x402.Requirements) { r.Amount = "1e3" },
 	} {
@@ -105,10 +105,10 @@ func TestSignRefuses(t *testing.T) {
 
 func TestChoose(t *testing.T) {
 	w := wallet(t)
-	permit2 := radius.Testnet.ExactRequirements("500", payTo, 300)
+	permit2 := chain.Testnet.ExactRequirements("500", payTo, 300)
 	permit2.Extra = &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2}
-	mainnet := radius.Mainnet.ExactRequirements("500", payTo, 300)
-	ours := radius.Testnet.ExactRequirements("1000", payTo, 300)
+	mainnet := chain.Mainnet.ExactRequirements("500", payTo, 300)
+	ours := chain.Testnet.ExactRequirements("1000", payTo, 300)
 	pr := x402.PaymentRequired{X402Version: x402.Version, Accepts: []x402.Requirements{permit2, mainnet, ours}}
 
 	got, err := w.Choose(pr, big.NewInt(1000))
@@ -128,7 +128,7 @@ func TestChoose(t *testing.T) {
 // payment with the filter's verifier, as the gateway will.
 func TestPayLoop(t *testing.T) {
 	w := wallet(t)
-	route := radius.Testnet.ExactRequirements("1000", payTo, 300)
+	route := chain.Testnet.ExactRequirements("1000", payTo, 300)
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -257,7 +257,7 @@ func TestDripRefusesUnexpectedChallenge(t *testing.T) {
 
 func TestDripNoFaucet(t *testing.T) {
 	w := wallet(t)
-	w.Network = radius.Mainnet
+	w.Network = chain.Mainnet
 	if _, err := w.Drip(t.Context()); err == nil {
 		t.Fatal("dripped on a network with no faucet")
 	}

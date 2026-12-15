@@ -5,24 +5,24 @@ import (
 	"os"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-func sbcDomain(p radius.Profile) Domain {
-	c, _ := evm.ParseAddress(radius.SBC)
-	return Domain{Name: radius.SBCName, Version: radius.SBCVersion, ChainID: p.ChainID, VerifyingContract: c}
+func sbcDomain(p chain.Profile) Domain {
+	c, _ := evm.ParseAddress(chain.SBC)
+	return Domain{Name: chain.SBCName, Version: chain.SBCVersion, ChainID: p.ChainID, VerifyingContract: c}
 }
 
 // The separators SBC's DOMAIN_SEPARATOR() returned on 2026-10-30 (make verify-radius).
 func TestDomainSeparatorMatchesChain(t *testing.T) {
 	cases := map[string]struct {
-		p    radius.Profile
+		p    chain.Profile
 		want string
 	}{
-		"testnet": {radius.Testnet, "0x153e02f2c4163dc3c9109ee8a3e7adb2a19e6071115ec74f8573c6638068081d"},
-		"mainnet": {radius.Mainnet, "0xad9d505934aea9cff020dd1fe24aafd01930aed2b6a477d2cd73d55d6f45cc27"},
+		"testnet": {chain.Testnet, "0x153e02f2c4163dc3c9109ee8a3e7adb2a19e6071115ec74f8573c6638068081d"},
+		"mainnet": {chain.Mainnet, "0xad9d505934aea9cff020dd1fe24aafd01930aed2b6a477d2cd73d55d6f45cc27"},
 	}
 	for name, c := range cases {
 		sep := sbcDomain(c.p).Separator()
@@ -64,7 +64,7 @@ func TestVectorRecoversToSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := evm.Recover(Digest(sbcDomain(radius.Testnet), auth), sig)
+	got, err := evm.Recover(Digest(sbcDomain(chain.Testnet), auth), sig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestVectorRecoversToSigner(t *testing.T) {
 		t.Errorf("recovered %s, vector signer %s", got, signer)
 	}
 	// Under the mainnet domain the same bytes recover someone else.
-	if other, _ := evm.Recover(Digest(sbcDomain(radius.Mainnet), auth), sig); other == got {
+	if other, _ := evm.Recover(Digest(sbcDomain(chain.Mainnet), auth), sig); other == got {
 		t.Error("chain id is not part of the digest")
 	}
 	if w := auth.Wire(); w != p.Authorization {

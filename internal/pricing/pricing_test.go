@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/metrics/metricstest"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 func example(t *testing.T) []byte {
@@ -21,7 +21,7 @@ func example(t *testing.T) []byte {
 }
 
 func TestParseExample(t *testing.T) {
-	p, err := Parse(example(t), radius.Testnet)
+	p, err := Parse(example(t), chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +29,11 @@ func TestParseExample(t *testing.T) {
 	if !ok || p.Len() != 1 {
 		t.Fatalf("lookup: %v, %d routes", ok, p.Len())
 	}
-	if e.Price.Int64() != 1000 || e.Network != radius.Testnet {
+	if e.Price.Int64() != 1000 || e.Network != chain.Testnet {
 		t.Errorf("entry %+v", e)
 	}
 	// The offer is exactly what the buyers and the verifier expect for SBC on testnet.
-	want := radius.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	want := chain.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	if !reflect.DeepEqual(e.Requirements, want) {
 		t.Errorf("requirements %+v, want %+v", e.Requirements, want)
 	}
@@ -63,12 +63,12 @@ func TestParseRejects(t *testing.T) {
 		"zero price":             {mutate(t, func(r map[string]any) { r["price"] = "0" }), "positive integer"},
 		"price above 2^53":       {mutate(t, func(r map[string]any) { r["price"] = "9007199254740992" }), "2^53"},
 		"price as a number":      {mutate(t, func(r map[string]any) { r["price"] = 1000 }), "decode"},
-		"other asset":            {mutate(t, func(r map[string]any) { r["asset"] = radius.Permit2 }), "only SBC"},
+		"other asset":            {mutate(t, func(r map[string]any) { r["asset"] = chain.Permit2 }), "only SBC"},
 		"permit2":                {mutate(t, func(r map[string]any) { r["assetTransferMethod"] = "permit2" }), "only \"eip3009\""},
 		"missing transfer":       {mutate(t, func(r map[string]any) { delete(r, "assetTransferMethod") }), "assetTransferMethod"},
 		"bad payTo":              {mutate(t, func(r map[string]any) { r["payTo"] = "0x1234" }), "payTo"},
 		"zero payTo":             {mutate(t, func(r map[string]any) { r["payTo"] = "0x0000000000000000000000000000000000000000" }), "zero address"},
-		"mainnet not allowed":    {mutate(t, func(r map[string]any) { r["network"] = radius.Mainnet.Network() }), "not one this filter charges on"},
+		"mainnet not allowed":    {mutate(t, func(r map[string]any) { r["network"] = chain.Mainnet.Network() }), "not one this filter charges on"},
 		"timeout too short":      {mutate(t, func(r map[string]any) { r["maxTimeoutSeconds"] = 5 }), "maxTimeoutSeconds"},
 		"timeout too long":       {mutate(t, func(r map[string]any) { r["maxTimeoutSeconds"] = 3600 }), "maxTimeoutSeconds"},
 		"failure open":           {mutate(t, func(r map[string]any) { r["failureMode"] = "Open" }), "failureMode"},
@@ -84,7 +84,7 @@ func TestParseRejects(t *testing.T) {
 		"key with rule":          {[]byte(`{"schemaVersion":1,"routes":{"httproute/demo/httpbin/rule/0":{}}}`), "httproute/<namespace>/<name>"},
 		"not json":               {[]byte(`routes: {}`), "decode"},
 	} {
-		_, err := Parse(c.data, radius.Testnet)
+		_, err := Parse(c.data, chain.Testnet)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err %v, want it to mention %q", name, err, c.want)
 		}
@@ -106,7 +106,7 @@ func TestParseBlocksBadRoutesAndNamesEach(t *testing.T) {
 	bad1["price"], bad2["payTo"] = "-1", "nope"
 	routes["httproute/demo/a"], routes["httproute/demo/b"] = bad1, bad2
 	b, _ := json.Marshal(tbl)
-	p, err := Parse(b, radius.Testnet)
+	p, err := Parse(b, chain.Testnet)
 	if err == nil || !strings.Contains(err.Error(), `"httproute/demo/a"`) || !strings.Contains(err.Error(), `"httproute/demo/b"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -135,13 +135,13 @@ func TestRouteMistakesBlockTheRouteOnly(t *testing.T) {
 		"typo in a key":     mutate(t, func(r map[string]any) { r["payto"] = r["payTo"] }),
 		"price as a number": mutate(t, func(r map[string]any) { r["price"] = 1000 }),
 		"network not served": mutate(t, func(r map[string]any) {
-			r["network"] = radius.BaseSepolia.Network()
-			r["asset"] = radius.BaseSepolia.Token.Address
+			r["network"] = chain.BaseSepolia.Network()
+			r["asset"] = chain.BaseSepolia.Token.Address
 		}),
-		"mainnet not allowed":    mutate(t, func(r map[string]any) { r["network"] = radius.Mainnet.Network() }),
+		"mainnet not allowed":    mutate(t, func(r map[string]any) { r["network"] = chain.Mainnet.Network() }),
 		"route is not an object": []byte(`{"schemaVersion":1,"routes":{"httproute/demo/httpbin":"free"}}`),
 	} {
-		p, err := Parse(data, radius.Testnet)
+		p, err := Parse(data, chain.Testnet)
 		if err == nil || p == nil {
 			t.Errorf("%s: table %v, err %v; want the table with the route blocked", name, p, err)
 			continue
@@ -156,7 +156,7 @@ func TestRouteMistakesBlockTheRouteOnly(t *testing.T) {
 		"blocked not a map":     []byte(`{"schemaVersion":1,"routes":{},"blocked":["httproute/demo/x"]}`),
 		"routes not a map":      []byte(`{"schemaVersion":1,"routes":[]}`),
 	} {
-		if p, err := Parse(data, radius.Testnet); p != nil || err == nil {
+		if p, err := Parse(data, chain.Testnet); p != nil || err == nil {
 			t.Errorf("%s: table %v, err %v; want the whole table rejected", name, p, err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestControllerBlockedRoutes(t *testing.T) {
 	_ = json.Unmarshal(example(t), &tbl)
 	tbl["blocked"] = map[string]any{"httproute/demo/httpbin": "price: not atomic units", "httproute/shop/cart": "network not served"}
 	b, _ := json.Marshal(tbl)
-	p, err := Parse(b, radius.Testnet)
+	p, err := Parse(b, chain.Testnet)
 	if err != nil {
 		t.Fatalf("a table with controller-blocked routes is not an error: %v", err)
 	}
@@ -182,8 +182,8 @@ func TestControllerBlockedRoutes(t *testing.T) {
 }
 
 func TestMainnetWhenAllowed(t *testing.T) {
-	b := mutate(t, func(r map[string]any) { r["network"] = radius.Mainnet.Network() })
-	p, err := Parse(b, radius.Testnet, radius.Mainnet)
+	b := mutate(t, func(r map[string]any) { r["network"] = chain.Mainnet.Network() })
+	p, err := Parse(b, chain.Testnet, chain.Mainnet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestStore(t *testing.T) {
 		t.Fatal("loaded before a table was set")
 	default:
 	}
-	p, _ := Parse(example(t), radius.Testnet)
+	p, _ := Parse(example(t), chain.Testnet)
 	s.Set(p)
 	s.Set(p) // a second Set must not close the channel twice
 	<-s.Loaded()
@@ -239,9 +239,9 @@ func TestStore(t *testing.T) {
 // SBC's on a Base route, rejects the table.
 func TestAssetMustBeTheNetworksToken(t *testing.T) {
 	base := mutate(t, func(r map[string]any) {
-		r["network"], r["asset"] = radius.BaseSepolia.Network(), radius.BaseSepolia.Token.Address
+		r["network"], r["asset"] = chain.BaseSepolia.Network(), chain.BaseSepolia.Token.Address
 	})
-	p, err := Parse(base, radius.Testnet, radius.BaseSepolia)
+	p, err := Parse(base, chain.Testnet, chain.BaseSepolia)
 	if err != nil {
 		t.Fatalf("a Base Sepolia route in USDC was refused: %v", err)
 	}
@@ -249,14 +249,14 @@ func TestAssetMustBeTheNetworksToken(t *testing.T) {
 	if e.Requirements.Extra.Name != "USDC" || e.Requirements.Extra.Version != "2" || e.Domain.ChainID != 84532 || e.Domain.Name != "USDC" {
 		t.Errorf("entry = %+v, domain %+v", e.Requirements, e.Domain)
 	}
-	if _, err := Parse(base, radius.Testnet); err == nil || !strings.Contains(err.Error(), "not one this filter charges on") {
+	if _, err := Parse(base, chain.Testnet); err == nil || !strings.Contains(err.Error(), "not one this filter charges on") {
 		t.Errorf("a network the filter was not started with was accepted: %v", err)
 	}
 	for name, data := range map[string][]byte{
-		"USDC on Radius": mutate(t, func(r map[string]any) { r["asset"] = radius.BaseSepolia.Token.Address }),
-		"SBC on Base":    mutate(t, func(r map[string]any) { r["network"] = radius.BaseSepolia.Network() }),
+		"USDC on Radius": mutate(t, func(r map[string]any) { r["asset"] = chain.BaseSepolia.Token.Address }),
+		"SBC on Base":    mutate(t, func(r map[string]any) { r["network"] = chain.BaseSepolia.Network() }),
 	} {
-		if _, err := Parse(data, radius.Testnet, radius.BaseSepolia); err == nil || !strings.Contains(err.Error(), "is supported on") {
+		if _, err := Parse(data, chain.Testnet, chain.BaseSepolia); err == nil || !strings.Contains(err.Error(), "is supported on") {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestAssetMustBeTheNetworksToken(t *testing.T) {
 // The table in force is visible as metrics: how many routes of each kind, and when it
 // was loaded.
 func TestStoreSetRecordsTheTable(t *testing.T) {
-	p, err := Parse(example(t), radius.Testnet)
+	p, err := Parse(example(t), chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,15 +14,15 @@ import (
 	"time"
 
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
 // loadWallets reads every *.key file in dir (one hex key per file, as x402-buyer keygen
 // writes them), in name order.
-func loadWallets(dir string, p radius.Profile, hc *http.Client) ([]*buyer.Wallet, error) {
+func loadWallets(dir string, p chain.Profile, hc *http.Client) ([]*buyer.Wallet, error) {
 	if dir == "" {
 		return nil, errors.New("-keys is required for -class paid")
 	}
@@ -61,7 +61,7 @@ func fundCmd(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	p, err := radius.Lookup(*network)
+	p, err := chain.Lookup(*network)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func fundCmd(args []string) error {
 	if *dir == "" || *k <= 0 {
 		return errors.New("-keys and a positive -k are required")
 	}
-	target, err := radius.ParseSBC(*each)
+	target, err := chain.ParseSBC(*each)
 	if err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func fundCmd(args []string) error {
 		return err
 	}
 	funder := &buyer.Wallet{Key: fk, Network: p, HTTP: hc}
-	rpc := &radius.RPC{URL: p.RPC, HTTP: hc}
+	rpc := &chain.RPC{URL: p.RPC, HTTP: hc}
 	fac := &facilitator.Client{URL: p.Facilitator, HTTP: hc}
 	ctx := context.Background()
 	for _, w := range ws {
@@ -122,7 +122,7 @@ func fundCmd(args []string) error {
 		}
 		need := new(big.Int).Sub(target, bal)
 		if need.Sign() <= 0 {
-			fmt.Printf("%s holds %s SBC\n", w.Address(), radius.FormatSBC(bal))
+			fmt.Printf("%s holds %s SBC\n", w.Address(), chain.FormatSBC(bal))
 			continue
 		}
 		req := p.ExactRequirements(need.String(), w.Address().String(), 300)
@@ -137,7 +137,7 @@ func fundCmd(args []string) error {
 		if !sr.Success {
 			return fmt.Errorf("funding %s: %s", w.Address(), sr.ErrorReason)
 		}
-		fmt.Printf("%s +%s SBC, tx %s\n", w.Address(), radius.FormatSBC(need), p.TxURL(sr.Transaction))
+		fmt.Printf("%s +%s SBC, tx %s\n", w.Address(), chain.FormatSBC(need), p.TxURL(sr.Transaction))
 	}
 	return nil
 }

@@ -19,9 +19,9 @@ import (
 
 	"github.com/amoghjay/x402_gateway/internal/balance"
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/x402"
@@ -56,7 +56,7 @@ func setupPaid(t *testing.T, balanceAtomic int64, deadline time.Duration) *paid 
 
 // setupWith is setupPaid with a chosen price table, and a hook to change the Payments
 // before the server starts (the hook gets the fake node's RPC client).
-func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices *pricing.Store, mod func(*Payments, *radius.RPC)) *paid {
+func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices *pricing.Store, mod func(*Payments, *chain.RPC)) *paid {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	n := &node{}
@@ -88,10 +88,10 @@ func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices
 	logs := &logBuf{}
 	log := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	store := &reserve.Store{Redis: client}
-	nodeRPC := &radius.RPC{URL: rpc.URL, HTTP: rpc.Client()}
+	nodeRPC := &chain.RPC{URL: rpc.URL, HTTP: rpc.Client()}
 	pay := &Payments{
-		Balances: map[string]*balance.Cache{radius.Testnet.Network(): {
-			Redis: client, RPC: nodeRPC, Token: radius.SBCAddress, Log: log,
+		Balances: map[string]*balance.Cache{chain.Testnet.Network(): {
+			Redis: client, RPC: nodeRPC, Token: chain.SBCAddress, Log: log,
 		}},
 		Reserve:  store,
 		Deadline: deadline,
@@ -104,13 +104,13 @@ func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &paid{t: t, redis: mr, node: n, conn: serve(t, s), logs: logs, w: &buyer.Wallet{Key: key, Network: radius.Testnet}, store: store}
+	return &paid{t: t, redis: mr, node: n, conn: serve(t, s), logs: logs, w: &buyer.Wallet{Key: key, Network: chain.Testnet}, store: store}
 }
 
 // payment signs for the demo route's terms, as a client does after reading the 402.
 func (p *paid) payment() string {
 	p.t.Helper()
-	terms := radius.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	terms := chain.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	pp, err := p.w.Sign(terms, &x402.Resource{URL: "http://34.173.224.114/get?x=1"}, time.Now(), 5*time.Minute)
 	if err != nil {
 		p.t.Fatal(err)
@@ -207,7 +207,7 @@ func TestPaidRequestIsServedAndCaptured(t *testing.T) {
 	}
 	ext, _ := receipt.Extensions[x402.SettlementExtension].(map[string]any)
 	if !receipt.Success || receipt.Transaction != "" || receipt.Payer != p.w.Address().String() ||
-		receipt.Network != radius.Testnet.Network() || ext["status"] != "pending" || ext["paymentId"] != id {
+		receipt.Network != chain.Testnet.Network() || ext["status"] != "pending" || ext["paymentId"] != id {
 		t.Errorf("receipt = %+v", receipt)
 	}
 	p.decided(Paid)
@@ -295,7 +295,7 @@ func TestInvalidPaymentIsRefused(t *testing.T) {
 	for name, hdr := range map[string]string{
 		"garbage": "not-base64!!",
 		"wrong terms": func() string { // signed for another price
-			pp, _ := p.w.Sign(radius.Testnet.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300), nil, time.Now(), time.Minute)
+			pp, _ := p.w.Sign(chain.Testnet.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300), nil, time.Now(), time.Minute)
 			h, _ := pp.Encode()
 			return h
 		}(),

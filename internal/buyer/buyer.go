@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
@@ -27,7 +27,7 @@ import (
 // Wallet is a key and the network it pays on.
 type Wallet struct {
 	Key     *evm.PrivateKey
-	Network radius.Profile
+	Network chain.Profile
 	HTTP    *http.Client
 }
 

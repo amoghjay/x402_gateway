@@ -12,8 +12,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/rdb"
 )
 
@@ -136,8 +136,8 @@ func TestCaptureRoundTrip(t *testing.T) {
 	mr, s := setup(t)
 	job := Job{
 		PaymentID: "pay_1", Payer: payer.String(), Route: "httproute/demo/httpbin", Amount: "1000",
-		Network: radius.Testnet.Network(), ValidBefore: 1_900_000_000, Payment: "eyJ4NDAyVmVyc2lvbiI6Mn0",
-		Requirements: radius.Testnet.ExactRequirements("1000", payer.String(), 300),
+		Network: chain.Testnet.Network(), ValidBefore: 1_900_000_000, Payment: "eyJ4NDAyVmVyc2lvbiI6Mn0",
+		Requirements: chain.Testnet.ExactRequirements("1000", payer.String(), 300),
 		ServedAt:     time.UnixMilli(1_700_000_000_000),
 	}
 	id, err := s.Capture(ctx, job)

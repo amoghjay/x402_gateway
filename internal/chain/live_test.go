@@ -4,7 +4,7 @@
 // Run with: make verify-radius (go test -tags live ./internal/radius -v -run Live).
 // Needs outbound HTTPS to both RPCs, both facilitators, both explorers and the faucet.
 // Re-run before a mainnet cutover and whenever a Radius doc contradicts this package.
-package radius
+package chain
 
 import (
 	"bytes"

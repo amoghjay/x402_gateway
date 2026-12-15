@@ -32,8 +32,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // Defaults, overridable per Cache.
@@ -65,7 +65,7 @@ type Balance struct {
 // Cache reads balances through Redis.
 type Cache struct {
 	Redis redis.Cmdable
-	RPC   *radius.RPC
+	RPC   *chain.RPC
 	Token evm.Address
 	Log   *slog.Logger
 

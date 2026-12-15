@@ -44,13 +44,13 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/amoghjay/x402_gateway/internal/balance"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/counter"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	"github.com/amoghjay/x402_gateway/internal/paywall"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/reserve"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
@@ -140,9 +140,9 @@ type Payments struct {
 	Facilitators map[string]*facilitator.Client // by CAIP-2 network
 	// RPCs answer authorizationState: before a settle (a nonce already used is a replay),
 	// and after one that gave no clear answer. Required for Sync routes, like Facilitators.
-	RPCs          map[string]*radius.RPC // by CAIP-2 network
-	SettleTimeout time.Duration          // per held response; default DefaultSettleTimeout
-	ConfirmWait   time.Duration          // after an unclear settle; default DefaultConfirmWait
+	RPCs          map[string]*chain.RPC // by CAIP-2 network
+	SettleTimeout time.Duration         // per held response; default DefaultSettleTimeout
+	ConfirmWait   time.Duration         // after an unclear settle; default DefaultConfirmWait
 	// FacilitatorVerify: on a Sync route, also ask the facilitator's /verify on the
 	// request, after the local checks and the reservation. The gate standard requires
 	// it; it costs one facilitator round trip before the backend is called.
@@ -162,7 +162,7 @@ func (p *Payments) facilitatorAt(url string) *facilitator.Client {
 	}
 	hc := p.FacilitatorHTTP
 	if hc == nil {
-		hc = radius.NewFacilitatorHTTPClient()
+		hc = chain.NewFacilitatorHTTPClient()
 	}
 	c, _ := p.byURL.LoadOrStore(url, &facilitator.Client{URL: url, HTTP: hc})
 	return c.(*facilitator.Client)

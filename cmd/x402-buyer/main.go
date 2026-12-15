@@ -26,9 +26,9 @@ import (
 
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
 	"github.com/amoghjay/x402_gateway/internal/buyer"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/facilitator"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
@@ -89,18 +89,18 @@ func newCommon(name string) *common {
 	return c
 }
 
-func (c *common) parse(args []string) (radius.Profile, error) {
+func (c *common) parse(args []string) (chain.Profile, error) {
 	if err := c.fs.Parse(args); err != nil {
-		return radius.Profile{}, err
+		return chain.Profile{}, err
 	}
-	p, err := radius.Lookup(c.network)
+	p, err := chain.Lookup(c.network)
 	if err != nil {
-		return radius.Profile{}, err
+		return chain.Profile{}, err
 	}
 	if c.keyFile == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return radius.Profile{}, err
+			return chain.Profile{}, err
 		}
 		c.keyFile = filepath.Join(home, ".x402", "buyer-"+p.Name+".key")
 	}
@@ -108,8 +108,8 @@ func (c *common) parse(args []string) (radius.Profile, error) {
 }
 
 // spends refuses mainnet unless the caller said so.
-func (c *common) spends(p radius.Profile) error {
-	if p.Name == radius.Mainnet.Name && !c.allowMainnet {
+func (c *common) spends(p chain.Profile) error {
+	if p.Name == chain.Mainnet.Name && !c.allowMainnet {
 		return errors.New("this spends real SBC on mainnet; pass -allow-mainnet if you mean it")
 	}
 	return nil
@@ -119,7 +119,7 @@ func (c *common) context() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), c.timeout)
 }
 
-func (c *common) wallet(p radius.Profile) (*buyer.Wallet, error) {
+func (c *common) wallet(p chain.Profile) (*buyer.Wallet, error) {
 	b, err := os.ReadFile(c.keyFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no key at %s; run x402-buyer keygen first", c.keyFile)
@@ -137,7 +137,7 @@ func (c *common) wallet(p radius.Profile) (*buyer.Wallet, error) {
 	return &buyer.Wallet{Key: k, Network: p, HTTP: &http.Client{}}, nil
 }
 
-func rpcFor(p radius.Profile) *radius.RPC { return &radius.RPC{URL: p.RPC, HTTP: &http.Client{}} }
+func rpcFor(p chain.Profile) *chain.RPC { return &chain.RPC{URL: p.RPC, HTTP: &http.Client{}} }
 
 func keygen(args []string) error {
 	c := newCommon("keygen")
@@ -258,7 +258,7 @@ func settle(args []string) error {
 	if err != nil {
 		return fmt.Errorf("-pay-to: %w", err)
 	}
-	atomic, err := radius.ParseSBC(*amount)
+	atomic, err := chain.ParseSBC(*amount)
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func settle(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("payer   %s\npayTo   %s\namount  %s SBC (%s atomic) on %s\n", w.Address(), to, radius.FormatSBC(atomic), atomic, p.Network())
+	fmt.Printf("payer   %s\npayTo   %s\namount  %s SBC (%s atomic) on %s\n", w.Address(), to, chain.FormatSBC(atomic), atomic, p.Network())
 
 	t0 := time.Now()
 	res, err := verify.Verify(now, req, w.Domain(), pp)
@@ -295,7 +295,7 @@ func settle(args []string) error {
 		return err
 	}
 	if payerBefore.Cmp(atomic) < 0 {
-		fmt.Printf("warning: payer holds %s SBC, less than the amount; expect insufficient_funds (run drip)\n", radius.FormatSBC(payerBefore))
+		fmt.Printf("warning: payer holds %s SBC, less than the amount; expect insufficient_funds (run drip)\n", chain.FormatSBC(payerBefore))
 	}
 
 	fac := &facilitator.Client{URL: p.Facilitator, HTTP: &http.Client{}}
@@ -336,8 +336,8 @@ func settle(args []string) error {
 				return err
 			}
 			fmt.Printf("on chain             payer -%s SBC, payTo +%s SBC\n",
-				radius.FormatSBC(new(big.Int).Sub(payerBefore, payerAfter)),
-				radius.FormatSBC(new(big.Int).Sub(toAfter, toBefore)))
+				chain.FormatSBC(new(big.Int).Sub(payerBefore, payerAfter)),
+				chain.FormatSBC(new(big.Int).Sub(toAfter, toBefore)))
 			return nil
 		}
 		select {
@@ -380,7 +380,7 @@ func pay(args []string) error {
 	if err := c.spends(p); err != nil {
 		return err
 	}
-	limit, err := radius.ParseSBC(*maxSBC)
+	limit, err := chain.ParseSBC(*maxSBC)
 	if err != nil {
 		return err
 	}
@@ -403,10 +403,10 @@ func pay(args []string) error {
 	if out.Paid.Amount != "" {
 		amount, _ := evm.ParseUint256(out.Paid.Amount)
 		symbol := "SBC"
-		if p, err := radius.ByNetwork(out.Paid.Network); err == nil {
+		if p, err := chain.ByNetwork(out.Paid.Network); err == nil {
 			symbol = p.Token.Symbol
 		}
-		fmt.Fprintf(os.Stderr, "paid %s %s to %s on %s\n", radius.FormatSBC(amount), symbol, out.Paid.PayTo, out.Paid.Network)
+		fmt.Fprintf(os.Stderr, "paid %s %s to %s on %s\n", chain.FormatSBC(amount), symbol, out.Paid.PayTo, out.Paid.Network)
 	} else {
 		fmt.Fprintln(os.Stderr, "no 402; nothing paid")
 	}
@@ -448,7 +448,7 @@ func sign(args []string) error {
 	if err := c.spends(p); err != nil {
 		return err
 	}
-	limit, err := radius.ParseSBC(*maxSBC)
+	limit, err := chain.ParseSBC(*maxSBC)
 	if err != nil {
 		return err
 	}

@@ -28,8 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
 
@@ -41,8 +41,8 @@ func main() {
 }
 
 type bench struct {
-	rpc       *radius.RPC
-	prof      radius.Profile
+	rpc       *chain.RPC
+	prof      chain.Profile
 	submitter *evm.PrivateKey
 	payer     *evm.PrivateKey
 	payTo     evm.Address
@@ -86,11 +86,11 @@ func run(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	prof, err := radius.Lookup(*network)
+	prof, err := chain.Lookup(*network)
 	if err != nil {
 		return err
 	}
-	if prof.Name == radius.Mainnet.Name {
+	if prof.Name == chain.Mainnet.Name {
 		return errors.New("the bench spends; mainnet is refused")
 	}
 	b := &bench{prof: prof, gas: *gas, wait: *wait, timeout: *timeout, preflight: *pre}
@@ -111,7 +111,7 @@ func run(args []string) error {
 	if u := os.Getenv("RADIUS_RPC_URL"); u != "" {
 		url, keyed = u, true
 	}
-	b.rpc = &radius.RPC{URL: url, HTTP: radius.NewHTTPClient()}
+	b.rpc = &chain.RPC{URL: url, HTTP: chain.NewHTTPClient()}
 
 	ctx := context.Background()
 	id, err := b.rpc.ChainID(ctx)
@@ -175,7 +175,7 @@ func keyFromFile(env string) (*evm.PrivateKey, error) {
 
 // balances reads the submitter's SBC and RUSD (gas) and the payer's SBC, as decimal strings.
 func (b *bench) balances(ctx context.Context) (map[string]string, error) {
-	sbc, err := b.rpc.BalanceOf(ctx, radius.SBCAddress, b.submitter.Address())
+	sbc, err := b.rpc.BalanceOf(ctx, chain.SBCAddress, b.submitter.Address())
 	if err != nil {
 		return nil, err
 	}
@@ -183,15 +183,15 @@ func (b *bench) balances(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	payer, err := b.rpc.BalanceOf(ctx, radius.SBCAddress, b.payer.Address())
+	payer, err := b.rpc.BalanceOf(ctx, chain.SBCAddress, b.payer.Address())
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"submitter_sbc": radius.FormatSBC(sbc), "submitter_rusd_wei": rusd.String(), "payer_sbc": radius.FormatSBC(payer)}, nil
+	return map[string]string{"submitter_sbc": chain.FormatSBC(sbc), "submitter_rusd_wei": rusd.String(), "payer_sbc": chain.FormatSBC(payer)}, nil
 }
 
 func (b *bench) domain() eip3009.Domain {
-	return eip3009.Domain{Name: radius.SBCName, Version: radius.SBCVersion, ChainID: b.prof.ChainID, VerifyingContract: radius.SBCAddress}
+	return eip3009.Domain{Name: chain.SBCName, Version: chain.SBCVersion, ChainID: b.prof.ChainID, VerifyingContract: chain.SBCAddress}
 }
 
 // authorize signs a fresh transfer from payer to payTo, valid for the given window
@@ -219,7 +219,7 @@ func (b *bench) nextNonce() uint64 {
 // submit signs and sends calldata from the submitter key with the given nonce.
 func (b *bench) submit(ctx context.Context, i int, nonce uint64, calldata []byte) sample {
 	s := sample{I: i, Nonce: nonce}
-	raw, _, err := evm.SignLegacy(b.submitter, b.prof.ChainID, evm.LegacyTx{Nonce: nonce, GasPrice: b.gasPrice, Gas: b.gas, To: radius.SBCAddress, Data: calldata})
+	raw, _, err := evm.SignLegacy(b.submitter, b.prof.ChainID, evm.LegacyTx{Nonce: nonce, GasPrice: b.gasPrice, Gas: b.gas, To: chain.SBCAddress, Data: calldata})
 	if err != nil {
 		s.Outcome, s.Err = "sign", err.Error()
 		return s
@@ -237,11 +237,11 @@ func (b *bench) submit(ctx context.Context, i int, nonce uint64, calldata []byte
 		}
 		return s
 	}
-	var rpcErr *radius.RPCError
+	var rpcErr *chain.RPCError
 	if errors.As(err, &rpcErr) {
 		s.Outcome = fmt.Sprintf("err:%d", rpcErr.Code)
 		s.Err = rpcErr.Error()
-		if rpcErr.Code == radius.SyncErrTimeout || rpcErr.Code == radius.SyncErrRejected {
+		if rpcErr.Code == chain.SyncErrTimeout || rpcErr.Code == chain.SyncErrRejected {
 			s.Tx = rpcErr.DataString()
 		}
 		return s
@@ -261,7 +261,7 @@ func (b *bench) transfer(ctx context.Context, i int) sample {
 	if b.preflight {
 		cctx, cancel := context.WithTimeout(ctx, b.timeout)
 		start := time.Now()
-		_, err := b.rpc.EthCall(cctx, b.submitter.Address(), radius.SBCAddress, calldata)
+		_, err := b.rpc.EthCall(cctx, b.submitter.Address(), chain.SBCAddress, calldata)
 		pre = ms(time.Since(start))
 		cancel()
 		if err != nil {
@@ -383,7 +383,7 @@ func (b *bench) reverts(ctx context.Context) map[string]any {
 			if err != nil {
 				return nil, err
 			}
-			raw, _, err := evm.SignLegacy(b.payer, b.prof.ChainID, evm.LegacyTx{Nonce: pn, GasPrice: b.gasPrice, Gas: b.gas, To: radius.SBCAddress, Data: data})
+			raw, _, err := evm.SignLegacy(b.payer, b.prof.ChainID, evm.LegacyTx{Nonce: pn, GasPrice: b.gasPrice, Gas: b.gas, To: chain.SBCAddress, Data: data})
 			if err != nil {
 				return nil, err
 			}
@@ -405,10 +405,10 @@ func (b *bench) reverts(ctx context.Context) map[string]any {
 			continue
 		}
 		start := time.Now()
-		_, err = b.rpc.EthCall(ctx, b.submitter.Address(), radius.SBCAddress, calldata)
+		_, err = b.rpc.EthCall(ctx, b.submitter.Address(), chain.SBCAddress, calldata)
 		r.PreflightMs = ms(time.Since(start))
 		r.Preflight = "ok"
-		var rpcErr *radius.RPCError
+		var rpcErr *chain.RPCError
 		if errors.As(err, &rpcErr) {
 			r.Preflight = rpcErr.Error()
 		} else if err != nil {
@@ -416,12 +416,12 @@ func (b *bench) reverts(ctx context.Context) map[string]any {
 		}
 		nonceBefore, _ := b.rpc.TransactionCount(ctx, b.submitter.Address())
 		rusdBefore, _ := b.rpc.NativeBalance(ctx, b.submitter.Address())
-		sbcBefore, _ := b.rpc.BalanceOf(ctx, radius.SBCAddress, b.submitter.Address())
+		sbcBefore, _ := b.rpc.BalanceOf(ctx, chain.SBCAddress, b.submitter.Address())
 		s := b.submit(ctx, 0, nonceBefore, calldata)
 		r.Outcome, r.Err, r.Tx, r.LatencyMs = s.Outcome, s.Err, s.Tx, s.Latency
 		nonceAfter, _ := b.rpc.TransactionCount(ctx, b.submitter.Address())
 		rusdAfter, _ := b.rpc.NativeBalance(ctx, b.submitter.Address())
-		sbcAfter, _ := b.rpc.BalanceOf(ctx, radius.SBCAddress, b.submitter.Address())
+		sbcAfter, _ := b.rpc.BalanceOf(ctx, chain.SBCAddress, b.submitter.Address())
 		r.NonceConsumed = nonceAfter > nonceBefore
 		r.FeeWei = feeDelta(rusdBefore, rusdAfter, sbcBefore, sbcAfter)
 		results[c.name] = r

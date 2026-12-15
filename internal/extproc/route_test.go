@@ -8,9 +8,9 @@ import (
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // Hosts of the ext_proc protocol other than Envoy send no route name: the route then comes
@@ -19,7 +19,7 @@ import (
 func keyedTable(t *testing.T, key string, keys pricing.KeyStyle) *pricing.Store {
 	t.Helper()
 	b := strings.Replace(exampleTable(t), "httproute/demo/httpbin", key, 1)
-	p, err := pricing.ParseKeys([]byte(b), keys, radius.Testnet)
+	p, err := pricing.ParseKeys([]byte(b), keys, chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}

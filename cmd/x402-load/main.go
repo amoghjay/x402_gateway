@@ -41,7 +41,7 @@ import (
 	"time"
 
 	"github.com/amoghjay/x402_gateway/internal/buyer"
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
@@ -142,7 +142,7 @@ func (f *loadFlags) loader(ctx context.Context) (*loader, error) {
 	if f.class != classPaid {
 		return l, nil
 	}
-	p, err := radius.Lookup(f.network)
+	p, err := chain.Lookup(f.network)
 	if err != nil {
 		return nil, err
 	}

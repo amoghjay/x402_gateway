@@ -36,10 +36,10 @@ import (
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
 	"github.com/amoghjay/x402_gateway/internal/buildinfo"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/controller"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
 	"github.com/amoghjay/x402_gateway/internal/platform"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 func main() {
@@ -91,9 +91,9 @@ func run(log *slog.Logger, healthAddr, metricsAddr string, leaderElect bool, pri
 	if filterNamespace == "" {
 		filterNamespace = pricesNamespace
 	}
-	var profiles []radius.Profile
+	var profiles []chain.Profile
 	for _, n := range strings.Split(networks, ",") {
-		p, err := radius.Lookup(strings.TrimSpace(n))
+		p, err := chain.Lookup(strings.TrimSpace(n))
 		if err != nil {
 			return err
 		}

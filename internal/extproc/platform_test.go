@@ -14,9 +14,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/counter"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
-	"github.com/amoghjay/x402_gateway/internal/radius"
 )
 
 // The project in ../policy/testdata/three_options.json and the route that follows it.
@@ -29,7 +29,7 @@ const (
 // doc is empty, the way the watcher does.
 func platformStore(t *testing.T, noPolicy, doc string) *pricing.Store {
 	t.Helper()
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"`+noPolicy+`"}}}`), radius.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"`+noPolicy+`"}}}`), chain.Testnet)
 	if err != nil {
 		t.Fatal(err)
 	}

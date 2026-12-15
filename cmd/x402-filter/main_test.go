@@ -4,15 +4,15 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/amoghjay/x402_gateway/internal/radius"
+	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
 func TestFacilitatorURLs(t *testing.T) {
-	one := []radius.Profile{radius.Testnet}
-	two := []radius.Profile{radius.Testnet, radius.BaseSepolia}
+	one := []chain.Profile{chain.Testnet}
+	two := []chain.Profile{chain.Testnet, chain.BaseSepolia}
 	for name, c := range map[string]struct {
 		v    string
-		nets []radius.Profile
+		nets []chain.Profile
 		want map[string]string // nil = an error
 	}{
 		"unset":                      {"", two, map[string]string{}},
