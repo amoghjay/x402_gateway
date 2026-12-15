@@ -4,10 +4,11 @@
 # re-applies the demo PaymentPolicy to show a route going free and priced again.
 #
 #   make build                                   # bin/x402-buyer
-#   bin/x402-buyer keygen && bin/x402-buyer drip # a testnet wallet with ~0.5 SBC
+#   bin/x402-buyer keygen                        # then send the address test USDC on Base
+#                                                # Sepolia from https://faucet.circle.com
 #   tools/demo/walkthrough.sh                    # Enter between steps; DEMO_FAST=1 runs straight through
 #
-# Spends 0.002 testnet SBC per run (one paid call, one replayed signature that pays once).
+# Spends 0.002 test USDC per run (one paid call, one replayed signature that pays once).
 set -euo pipefail
 
 BASE="${BASE:-http://x402-22ade072.nip.io}"
