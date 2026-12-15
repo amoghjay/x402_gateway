@@ -1,32 +1,28 @@
 #!/usr/bin/env bash
-# The Phase 1 exit test for a route governed by a Radius Platform project, against a live
+# Checks a route decided by policy rules (a PaymentPolicy with spec.rules) against a live
 # gateway. Prints one PASS or FAIL line per check, with what was expected and what came
 # back, and exits non-zero if any check failed.
 #
-#   tools/drills/platform.sh routes       BASE   # no money: free, denied, charged, metered, rate limited
-#   tools/drills/platform.sh pay  NETWORK BASE   # one paid request in NETWORK's option, then its replay
-#   tools/drills/platform.sh all          BASE   # routes, then pay in every EIP-3009 option offered
+#   tools/drills/rules.sh routes       BASE   # no money: free, denied, charged, metered, rate limited
+#   tools/drills/rules.sh pay  NETWORK BASE   # one paid request, then its replay
+#   tools/drills/rules.sh all          BASE   # routes, then pay on the network the charge offers
 #
-# BASE is the route's prefix, e.g. http://GATEWAY/anything/platform. The project needs the
-# five endpoints of deploy/k8s/demo-platform/README.md; the defaults below are the paths
-# and limits the design note's runs used (docs/design/request-path-budget.md, "Policy
-# routes"). Override any of them:
+# BASE is the route's prefix, e.g. http://GATEWAY/anything/rules. The defaults below are
+# the five rules of deploy/k8s/demo-rules/rules.yaml (and of deploy/compose's
+# compose.rules.yaml). Override any of them:
 #
 #   FREE_PATH=/free          allow                                  → 200
 #   DENIED_PATH=/blocked     deny 403 DENIED_CODE=not_for_sale      → 403 {"code":"not_for_sale"}
-#   CHARGED_PATH=/paid/42    charge                                 → 402 listing OPTIONS=3 options
+#   CHARGED_PATH=/paid/42    charge                                 → 402 listing OPTIONS=1 option
 #   METERED_PATH=/metered    METERED_FREE=3 free a minute per IP    → 200 × 3, then 402
 #   LIMITED_PATH=/limited    LIMIT=5 a minute, one shared counter   → 200 × 5, then 429 + Retry-After
 #
 # The quota and the limit count per minute, and the limit counts everyone's requests: run
 # `routes` again only after a minute, and with no other traffic on LIMITED_PATH.
 #
-# NETWORK is testnet or base-sepolia; the buyer key is ~/.x402/buyer-<network>.key and must
-# hold one price of the option's token. `pay` spends one price; `all` one per EIP-3009
-# option. Needs bin/x402-buyer (make build), curl and python3.
-#
-# Not covered here: the exit test's policy edit in the Platform (change a rule, see the
-# gate follow within a minute with no kubectl). That one is done by hand.
+# NETWORK is base-sepolia; the buyer key is ~/.x402/buyer-<network>.key and must hold one
+# price of the network's token. `pay` and `all` each spend one price. Needs bin/x402-buyer
+# (make build), curl and python3.
 set -euo pipefail
 
 BUYER=${BUYER:-bin/x402-buyer}
@@ -34,7 +30,7 @@ FREE_PATH=${FREE_PATH:-/free}
 DENIED_PATH=${DENIED_PATH:-/blocked}
 DENIED_CODE=${DENIED_CODE:-not_for_sale}
 CHARGED_PATH=${CHARGED_PATH:-/paid/42}
-OPTIONS=${OPTIONS:-3}
+OPTIONS=${OPTIONS:-1}
 METERED_PATH=${METERED_PATH:-/metered}
 METERED_FREE=${METERED_FREE:-3}
 LIMITED_PATH=${LIMITED_PATH:-/limited}
@@ -151,7 +147,7 @@ routes() {
   check "denied $DENIED_PATH" "403 $DENIED_CODE" "$code $(bodycode)"
 
   get "$base$CHARGED_PATH"
-  check "charged $CHARGED_PATH" "402 listing $OPTIONS options" "$code listing $(b64json count "$(hdr PAYMENT-REQUIRED)") options"
+  check "charged $CHARGED_PATH" "402 listing $OPTIONS option(s)" "$code listing $(b64json count "$(hdr PAYMENT-REQUIRED)") option(s)"
   b64json options "$(hdr PAYMENT-REQUIRED)" | while read -r line; do [ "$line" = none ] || note "option: $line"; done
 
   local got
@@ -169,7 +165,7 @@ routes() {
   case "$got" in 429*) note "a 429 first: the shared counter may be spent already; rerun after Retry-After" ;; esac
 }
 
-# pay NETWORK: one payment in that network's option, then the same payment again.
+# pay NETWORK: one payment on that network, then the same payment again.
 pay() {
   local net=$1 url="$base$CHARGED_PATH" sig
   sig=$("$BUYER" sign -network "$net" "$url" 2>"$tmp/sign" | tail -1) || true
@@ -187,13 +183,12 @@ pay() {
   get "$url" -H "PAYMENT-SIGNATURE: $sig"
   local pr
   pr=$(hdr PAYMENT-REQUIRED)
-  check "replay $net $CHARGED_PATH" "402 payment_already_used, $OPTIONS options" "$code $(b64json reason "$pr"), $(b64json count "$pr") options"
+  check "replay $net $CHARGED_PATH" "402 payment_already_used, $OPTIONS option(s)" "$code $(b64json reason "$pr"), $(b64json count "$pr") option(s)"
 }
 
 # buyer-network CAIP-2: the x402-buyer -network name for an option's network.
 buyer_network() {
   case "$1" in
-    eip155:72344) echo testnet ;;
     eip155:84532) echo base-sepolia ;;
     *) echo "" ;; # mainnet and anything else: not paid by a drill
   esac

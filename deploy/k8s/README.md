@@ -42,7 +42,7 @@ policy's route, price and `Accepted` status; `-o yaml` has the reason when it is
 | `gateway/` | `gateway` namespace; `EnvoyProxy` (LoadBalancer on the reserved IP, proxies on the system pool); `GatewayClass x402`; `Gateway x402` with one HTTP listener that accepts routes only from labelled namespaces |
 | `crd/` | `PaymentPolicy` (`x402.dev/v1alpha1`), generated from `api/v1alpha1` |
 | `demo/` | `demo` namespace (labelled for routes); httpbin on the spot pool; `HTTPRoute httpbin` sending `/` to it and the `PaymentPolicy` that prices it; `HTTPRoute httpbin-unpriced` for `/anything/free`, which has no policy and so never reaches the filter; `httpbin-sync` (`/anything/sync`) and `httpbin-base` (`/anything/base`), both on Base Sepolia with `captureMode: Sync`, for the settle-before-release drills |
-| `demo-platform/` | A route governed by a Radius Platform project: `HTTPRoute httpbin-platform` (`/anything/platform`) and a `PaymentPolicy` with `spec.platform`. Not applied by step 5; it needs your project and a labelled Secret, see [its README](demo-platform/README.md) |
+| `demo-rules/` | A route decided by policy rules: `HTTPRoute httpbin-rules` (`/anything/rules`) and a `PaymentPolicy` with `spec.rules` (allow, deny, a rate limit, a free quota, a charge). Not applied by step 5; `kubectl apply -f demo-rules/`, see [its README](demo-rules/README.md) |
 | `x402-system/` | `x402-system` namespace; Redis as a one-replica StatefulSet on the system pool, AOF (`everysec`) on a 10Gi PVC, behind a headless Service; the filter's ServiceAccount and a Role that can list/watch only the `x402-prices` ConfigMap; the `x402-filter` Deployment (2 replicas, payments on via `-redis`), Service and PodDisruptionBudget; the controller's ServiceAccount, ClusterRole (policies, routes, extension policies) and namespaced Role (the one ConfigMap, the one grant, the Lease), and its Deployment; the `x402-settler` Deployment (no Kubernetes API access) |
 
 A paid request, end to end: Envoy sends the request to the filter, which verifies the
@@ -74,7 +74,7 @@ in these manifests yet.
 |---|---|---|
 | filter | `:9090/metrics` (`-metrics-addr`, port `metrics`) | every decision, how long each phase held the request, dependency calls, balance-cache hits, the price table in force |
 | settler | `:8081/metrics` (port `health`) | settlement and held-payment outcomes, dependency calls |
-| controller | `:8080/metrics` (`-metrics-addr`, port `metrics`) | controller-runtime's reconcile metrics, Radius Platform fetches |
+| controller | `:8080/metrics` (`-metrics-addr`, port `metrics`) | controller-runtime's reconcile metrics, the build |
 
 A paid request on a Sync route is two observations of `x402_filter_phase_duration_seconds`
 on its route: `phase="request", decision="payment_accepted"` (the checks before the backend)

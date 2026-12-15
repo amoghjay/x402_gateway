@@ -342,3 +342,17 @@ func TestCounterKeyForIPv6(t *testing.T) {
 		t.Errorf("no address: key part %q", got)
 	}
 }
+
+// The three schema names read the same way: the two the conformance vectors use, and the one
+// the PaymentPolicy controller writes.
+func TestParseAcceptsEverySchemaName(t *testing.T) {
+	const doc = `{"schema":"SCHEMA","version":1,"project_id":"p","defaults":{"unmatched":"deny"},"rules":[]}`
+	for _, name := range Schemas {
+		if _, err := Parse([]byte(strings.Replace(doc, "SCHEMA", name, 1))); err != nil {
+			t.Errorf("schema %q refused: %v", name, err)
+		}
+	}
+	if len(Schemas) != 3 || SchemaV1 != "x402.dev/policy/v1" {
+		t.Errorf("Schemas = %q", Schemas)
+	}
+}

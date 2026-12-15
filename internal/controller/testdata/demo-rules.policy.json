@@ -1,0 +1,129 @@
+{
+  "schema": "x402.dev/policy/v1",
+  "version": 3,
+  "project_id": "5f0c8a52-6c1e-4b7d-9a3e-2d1f4b6c8e90",
+  "defaults": {
+    "unmatched": "allow",
+    "failure": {
+      "counter_error": "over"
+    },
+    "client_ip": "remote_addr",
+    "headers": {
+      "ratelimit": true,
+      "retry_after": true
+    }
+  },
+  "rules": [
+    {
+      "uid": "2e3dbb4b-b8a7-5fee-8efa-5d556b768faf",
+      "id": "free",
+      "match": {
+        "endpoint": {
+          "methods": [
+            "GET"
+          ],
+          "path": "/anything/rules/free"
+        }
+      },
+      "action": {
+        "type": "allow"
+      }
+    },
+    {
+      "uid": "cbb3e175-1349-5111-aace-9099b4926bb8",
+      "id": "blocked",
+      "match": {
+        "endpoint": {
+          "path": "/anything/rules/blocked"
+        }
+      },
+      "action": {
+        "type": "deny",
+        "status": 403,
+        "code": "not_for_sale"
+      }
+    },
+    {
+      "uid": "0d7b5a34-fc18-556e-be22-8992118a5a5c",
+      "id": "limited",
+      "match": {
+        "endpoint": {
+          "path": "/anything/rules/limited"
+        }
+      },
+      "rate_limit": {
+        "key": "global",
+        "quota": 5,
+        "window_s": 60
+      },
+      "action": {
+        "type": "allow"
+      }
+    },
+    {
+      "uid": "5dfdc480-0bdf-589a-ae50-a573e63965cc",
+      "id": "metered",
+      "match": {
+        "endpoint": {
+          "path": "/anything/rules/metered"
+        }
+      },
+      "free_quota": {
+        "key": "ip",
+        "quota": 3,
+        "window_s": 60
+      },
+      "action": {
+        "type": "charge",
+        "price": "0.001",
+        "description": "Metered item",
+        "accepts": [
+          {
+            "scheme": "exact",
+            "network": "eip155:84532",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "decimals": 6,
+            "amount": "1000",
+            "pay_to": "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4",
+            "facilitator": "https://x402.org/facilitator",
+            "extra": {
+              "assetTransferMethod": "eip3009",
+              "name": "USDC",
+              "version": "2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "uid": "10c29c58-ef47-5508-9b31-3c0862bc5fd5",
+      "id": "paid",
+      "match": {
+        "endpoint": {
+          "path": "/anything/rules/paid/:id"
+        }
+      },
+      "action": {
+        "type": "charge",
+        "price": "0.001",
+        "description": "One paid item through the Envoy gate",
+        "accepts": [
+          {
+            "scheme": "exact",
+            "network": "eip155:84532",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "decimals": 6,
+            "amount": "1000",
+            "pay_to": "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4",
+            "facilitator": "https://x402.org/facilitator",
+            "extra": {
+              "assetTransferMethod": "eip3009",
+              "name": "USDC",
+              "version": "2"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

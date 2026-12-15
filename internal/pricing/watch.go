@@ -124,9 +124,9 @@ func load(store *Store, data map[string]string, keys KeyStyle, networks []chain.
 	store.Set(p)
 	if blocked := p.BlockedKeys(); len(blocked) > 0 {
 		// Loaded: the blocked routes answer 503 until their policy is fixed.
-		log.Error("price table loaded with blocked routes; they answer 503", "routes", p.Len(), "platformRoutes", p.PlatformLen(), "blocked", blocked, "err", errText(err))
+		log.Error("price table loaded with blocked routes; they answer 503", "routes", p.Len(), "rulesRoutes", p.RulesLen(), "blocked", blocked, "err", errText(err))
 	} else {
-		log.Info("price table loaded", "routes", p.Len(), "platformRoutes", p.PlatformLen())
+		log.Info("price table loaded", "routes", p.Len(), "rulesRoutes", p.RulesLen())
 	}
 	return true
 }
@@ -144,57 +144,57 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// LoadPolicies reads the compiled policy of each project the table names, from the
-// ConfigMap's data, the table's own key aside. Call it once, before the table is stored. A document replaces the one already loaded only when it validates, is the
-// project's, and is not older: the controller never writes an older one, and a filter that
-// cannot read a newer one (a schema it does not know) keeps enforcing what it had. A project
-// with nothing loadable and nothing loaded before has no policy: its routes answer per
-// noPolicy.
+// LoadPolicies reads each policy document the table names, from the ConfigMap's data, the
+// table's own key aside. Call it once, before the table is stored. A document replaces the
+// one already loaded only when it validates, carries the id the table names, and is not
+// older: the controller never writes an older one, and a filter that cannot read a newer one
+// (a schema it does not know) keeps enforcing what it had. A document id with nothing
+// loadable and nothing loaded before has no policy: its routes answer per noPolicy.
 func (p *Prices) LoadPolicies(data map[string]string, prev *Prices, log *slog.Logger) {
 	out := map[string]*compiledpolicy.Policy{}
 	defer func() {
 		p.policies = out
 		p.origins = map[string]map[string]bool{}
-		for project, pol := range out {
+		for id, pol := range out {
 			if o, _ := SignatureOrigins(pol); len(o) > 0 {
 				set := make(map[string]bool, len(o))
 				for _, origin := range o {
 					set[origin] = true
 				}
-				p.origins[project] = set
+				p.origins[id] = set
 			}
 		}
 	}()
-	for _, r := range p.platform {
-		if _, done := out[r.Project]; done {
+	for _, r := range p.rules {
+		if _, done := out[r.Document]; done {
 			continue
 		}
-		old := prev.Policy(r.Project)
+		old := prev.Policy(r.Document)
 		keep := func(why string, err error) {
 			if old != nil {
-				out[r.Project] = old
+				out[r.Document] = old
 			}
-			log.Error("compiled policy not loaded; "+why, "project", r.Project, "err", errText(err), "version", versionOf(old))
+			log.Error("policy document not loaded; "+why, "policy", r.Document, "err", errText(err), "version", versionOf(old))
 		}
-		doc, ok := data[PolicyKey(r.Project)]
+		doc, ok := data[PolicyKey(r.Document)]
 		if !ok {
 			if old != nil {
-				out[r.Project] = old
+				out[r.Document] = old
 			}
-			continue // not fetched yet; the controller's Synced condition says why
+			continue // not written; the policy's Compiled condition says why
 		}
 		pol, err := compiledpolicy.Parse([]byte(doc))
 		switch {
 		case err != nil:
 			keep("keeping the one in force", err)
-		case !strings.EqualFold(pol.ProjectID, r.Project):
-			keep("keeping the one in force", fmt.Errorf("the document is for project %q", pol.ProjectID))
+		case !strings.EqualFold(pol.ProjectID, r.Document):
+			keep("keeping the one in force", fmt.Errorf("the document's id is %q", pol.ProjectID))
 		case old != nil && pol.Version < old.Version:
 			keep("it is older than the one in force", fmt.Errorf("version %d", pol.Version))
 		default:
-			out[r.Project] = pol
+			out[r.Document] = pol
 			if old == nil || pol.Version != old.Version {
-				log.Info("compiled policy loaded", "project", r.Project, "version", pol.Version, "schema", pol.Schema, "rules", len(pol.Rules))
+				log.Info("policy document loaded", "policy", r.Document, "version", pol.Version, "schema", pol.Schema, "rules", len(pol.Rules))
 			}
 		}
 	}

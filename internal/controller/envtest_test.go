@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,7 +30,6 @@ import (
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
 	"github.com/amoghjay/x402_gateway/internal/chain"
-	"github.com/amoghjay/x402_gateway/internal/platform"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
@@ -91,16 +88,10 @@ func TestReconciler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A Radius Platform stand-in over TLS (spec.platform.apiURL must be https), polled every
-	// second so the platform subtests run quickly.
-	fp := newFakePlatform(t)
-	poller := NewPoller()
-	poller.Policies, poller.Secrets, poller.Namespace, poller.BaseURL = mgr.GetClient(), mgr.GetAPIReader(), "x402-system", fp.URL
-	poller.Fetcher = &platform.Client{HTTP: fp.Client(), UserAgent: "x402-envoy-gate/test"}
-	poller.Interval = time.Second
-	fd := newFakeDirectory(t) // a Web Bot Auth key directory a policy can name
-	poller.DirectoryClient = fd.client()
-	poller.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn + 8}))
+	fd := newFakeDirectory(t) // a Web Bot Auth key directory a rule can name
+	directories := NewDirectories()
+	directories.Client = fd.client()
+	directories.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn + 8}))
 
 	r := &Reconciler{
 		Client:          mgr.GetClient(),
@@ -111,7 +102,7 @@ func TestReconciler(t *testing.T) {
 		PricesName:      "x402-prices",
 		GrantName:       "extension-policies-to-filter",
 		Networks:        []chain.Profile{chain.BaseSepolia},
-		Poller:          poller,
+		Directories:     directories,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -315,125 +306,291 @@ func TestReconciler(t *testing.T) {
 		}
 	})
 
-	// A route governed by a Radius Platform project: the controller fetches, validates and
-	// stores the document, lists the route under the table's platform section, and reports
-	// on the document in Synced.
-	docKey := pricing.PolicyKey(testProject)
-	t.Run("platform policy", func(t *testing.T) {
+	// A route decided by rules: the controller compiles the policy into a document, stores
+	// it beside the table, lists the route under the table's policy section, and reports
+	// on it in Compiled.
+	rulesKey := client.ObjectKey{Namespace: "demo", Name: "httpbin-rules"}
+	const rulesRoute = "httproute/demo/httpbin-rules"
+	// stored is the document the controller must have written for the policy as the API
+	// server holds it now, with its ConfigMap key.
+	stored := func() (key string, doc *Compiled) {
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, rulesKey, &pp))
+		doc, err := Compile(&pp, r.Networks)
+		h.must(err)
+		return pricing.PolicyKey(string(pp.UID)), doc
+	}
+	t.Run("rules policy", func(t *testing.T) {
 		h.t = t
-		h.create(&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "x402-system", Name: "radius-platform", Labels: map[string]string{CredentialsLabel: "true"}},
-			StringData: map[string]string{"apiKey": testKey},
-		})
-		h.create(h.httpRoute("shop", "metered"))
-		h.create(platformPolicy("shop", "metered", "radius-platform"))
+		h.create(h.httpRoute("demo", "httpbin-rules"))
+		// The deployed sample, as applied: a bad edit to it fails here, not on the cluster.
+		h.create(h.fromFileDoc(filepath.Join("..", "..", "deploy", "k8s", "demo-rules", "rules.yaml"), 1))
 
-		h.eventually("accepted", func() error { return h.accepted("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonAccepted) })
-		h.eventually("synced at version 2", func() error {
-			return h.synced("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonSynced, "version 2 ")
+		h.eventually("accepted", func() error {
+			return h.accepted("demo", "httpbin-rules", metav1.ConditionTrue, v1alpha1.ReasonAccepted)
 		})
-		h.eventually("document in the ConfigMap", func() error { return h.document(docKey, docVersion(t, 2)) })
-		h.eventually("route on the project in the table", func() error {
+		h.eventually("compiled at version 1", func() error {
+			return h.compiled("demo", "httpbin-rules", metav1.ConditionTrue, v1alpha1.ReasonCompiled, "version 1: 5 rules")
+		})
+		key, doc := stored()
+		h.eventually("document in the ConfigMap", func() error { return h.document(key, doc.Body) })
+		h.eventually("route on the document in the table", func() error {
 			prices, err := h.prices()
 			if err != nil {
 				return err
 			}
-			if r, ok := prices.Platform("httproute/shop/metered"); !ok || r.Project != testProject || r.NoPolicy != "deny" {
-				return fmt.Errorf("platform route = %+v, %v", r, ok)
+			if r, ok := prices.Rules(rulesRoute); !ok || r.Document != doc.ID || r.NoPolicy != "deny" {
+				return fmt.Errorf("rules route = %+v, %v", r, ok)
+			}
+			if _, priced := prices.Lookup(rulesRoute); priced {
+				return errors.New("also priced")
 			}
 			return nil
 		})
-		eep := h.get(eepGVK, "shop", "x402-metered")
+		// The filter's own loader takes the ConfigMap as written and has the document.
+		cm := h.get(configMapGVK, "x402-system", "x402-prices")
+		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
+		table, err := pricing.Build(data, nil, pricing.KeysHTTPRoute, r.Networks, slog.New(slog.DiscardHandler))
+		if err != nil || table.Policy(doc.ID) == nil || len(table.Policy(doc.ID).Rules) != 5 {
+			t.Errorf("the filter's loader: %v, policy %v", err, table.Policy(doc.ID))
+		}
+
+		eep := h.get(eepGVK, "demo", "x402-httpbin-rules")
 		raw, _ := json.Marshal(eep.Object["spec"])
 		for _, want := range []string{`"messageTimeout":"10s"`, `"attributes":["xds.route_name","source.address"]`} {
 			if !strings.Contains(string(raw), want) {
-				t.Errorf("a platform route's EnvoyExtensionPolicy lacks %s: %s", want, raw)
+				t.Errorf("a rules route's EnvoyExtensionPolicy lacks %s: %s", want, raw)
 			}
 		}
 
-		fp.set(docVersion(t, 3), 0)
-		h.eventually("version 3 reaches the ConfigMap", func() error { return h.document(docKey, docVersion(t, 3)) })
-		h.eventually("synced at version 3", func() error {
-			return h.synced("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonSynced, "version 3 ")
+		// An edit raises the generation, and with it the document's version.
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, rulesKey, &pp))
+		pp.Spec.Rules[4].Price = "2000"
+		h.must(c.Update(ctx, &pp))
+		h.eventually("compiled at version 2", func() error {
+			return h.compiled("demo", "httpbin-rules", metav1.ConditionTrue, v1alpha1.ReasonCompiled, "version 2: 5 rules")
 		})
-
-		fp.set([]byte(strings.Replace(string(docVersion(t, 4)), `"type": "deny"`, `"type": "redirect"`, 1)), 0)
-		h.eventually("invalid version 4 refused", func() error {
-			return h.synced("shop", "metered", metav1.ConditionFalse, v1alpha1.ReasonRefused, "version 3 stays in force")
-		})
-		if err := h.document(docKey, docVersion(t, 3)); err != nil {
-			t.Errorf("the refused document replaced the good one: %v", err)
+		key, doc = stored()
+		if doc.Policy.Version != 2 || doc.Policy.Rules[4].Action.Accepts[0].Amount != "2000" {
+			t.Fatalf("version %d, amount %s", doc.Policy.Version, doc.Policy.Rules[4].Action.Accepts[0].Amount)
 		}
-
-		fp.set(nil, http.StatusServiceUnavailable)
-		h.eventually("Platform down", func() error {
-			return h.synced("shop", "metered", metav1.ConditionFalse, v1alpha1.ReasonFetchFailed, "503")
-		})
-		if err := h.document(docKey, docVersion(t, 3)); err != nil {
-			t.Errorf("the document was dropped while the Platform is down: %v", err)
-		}
-		fp.set(docVersion(t, 3), 0)
-		h.eventually("back up", func() error {
-			return h.synced("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonSynced, "version 3 ")
-		})
+		h.eventually("version 2 reaches the ConfigMap", func() error { return h.document(key, doc.Body) })
 	})
 
-	t.Run("platform conflict", func(t *testing.T) {
+	// Rules the schema allows but the controller cannot compile (the zero address as payTo).
+	// The route must not go free: the EnvoyExtensionPolicy stays, the table blocks the
+	// route, and no document is offered for it. Fixed, it is decided by its rules again.
+	t.Run("invalid rules block the route", func(t *testing.T) {
 		h.t = t
-		h.create(h.httpRoute("shop", "other"))
-		pp := platformPolicy("shop", "other", "another-secret")
-		h.create(pp)
-		h.eventually("Invalid", func() error { return h.accepted("shop", "other", metav1.ConditionFalse, v1alpha1.ReasonInvalid) })
-		h.eventually("its route blocked for the conflict", func() error {
+		key, _ := stored()
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, rulesKey, &pp))
+		payTo := pp.Spec.PayTo
+		pp.Spec.PayTo = "0x0000000000000000000000000000000000000000"
+		h.must(c.Update(ctx, &pp))
+		h.eventually("Invalid", func() error {
+			return h.accepted("demo", "httpbin-rules", metav1.ConditionFalse, v1alpha1.ReasonInvalid)
+		})
+		h.eventually("not Compiled", func() error {
+			return h.compiled("demo", "httpbin-rules", metav1.ConditionFalse, v1alpha1.ReasonCompileInvalid, "zero address")
+		})
+		h.eventually("route blocked", func() error {
 			prices, err := h.prices()
 			if err != nil {
 				return err
 			}
-			if why, ok := prices.Blocked("httproute/shop/other"); !ok || !strings.Contains(why, "shop/metered") {
-				return fmt.Errorf("blocked = %v (%q)", ok, why)
+			if _, ok := prices.Rules(rulesRoute); ok {
+				return errors.New("still on its document")
+			}
+			if why, blocked := prices.Blocked(rulesRoute); !blocked || !strings.Contains(why, "zero address") {
+				return fmt.Errorf("blocked = %v (%q)", blocked, why)
+			}
+			return h.noData(key)
+		})
+		if _, err := h.tryGet(eepGVK, "demo", "x402-httpbin-rules"); err != nil {
+			t.Errorf("EnvoyExtensionPolicy removed for an invalid policy (the route would go free): %v", err)
+		}
+
+		h.must(c.Get(ctx, rulesKey, &pp))
+		pp.Spec.PayTo = payTo
+		h.must(c.Update(ctx, &pp))
+		h.eventually("accepted again", func() error {
+			return h.accepted("demo", "httpbin-rules", metav1.ConditionTrue, v1alpha1.ReasonAccepted)
+		})
+		key, doc := stored()
+		h.eventually("its document is back", func() error { return h.document(key, doc.Body) })
+	})
+
+	// A second rules policy with the same rule names: its own document under its own key,
+	// its own rule uids. And two policies on one route block it, whichever came first.
+	t.Run("two rules policies", func(t *testing.T) {
+		h.t = t
+		h.create(h.httpRoute("shop", "metered"))
+		other := rulesPolicy("shop", "metered",
+			v1alpha1.Rule{Name: "free", Match: v1alpha1.RuleMatch{Path: "/free"}, Action: "Allow"},
+			v1alpha1.Rule{Name: "paid", Match: v1alpha1.RuleMatch{Path: "/*"}, Action: "Charge", Price: "500"})
+		h.create(other)
+		h.eventually("accepted", func() error { return h.accepted("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonAccepted) })
+		h.must(c.Get(ctx, client.ObjectKeyFromObject(other), other))
+		otherDoc, err := Compile(other, r.Networks)
+		h.must(err)
+		key, doc := stored()
+		if otherDoc.ID == doc.ID || otherDoc.Policy.Rules[0].UID == doc.Policy.Rules[0].UID {
+			t.Fatalf("the two policies share an id or a rule uid: %s %s", otherDoc.ID, otherDoc.Policy.Rules[0].UID)
+		}
+		h.eventually("both documents, both routes", func() error {
+			if err := h.document(pricing.PolicyKey(otherDoc.ID), otherDoc.Body); err != nil {
+				return err
+			}
+			if err := h.document(key, doc.Body); err != nil {
+				return err
+			}
+			prices, err := h.prices()
+			if err != nil {
+				return err
+			}
+			a, _ := prices.Rules(rulesRoute)
+			b, _ := prices.Rules("httproute/shop/metered")
+			if a.Document != doc.ID || b.Document != otherDoc.ID {
+				return fmt.Errorf("routes on %q and %q", a.Document, b.Document)
 			}
 			return nil
 		})
-		if err := h.synced("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonSynced, "version 3 "); err != nil {
-			t.Errorf("the first policy was disturbed: %v", err)
-		}
-		h.must(c.Delete(ctx, pp))
+
+		dup := policy("shop", "metered-too", "metered", "1000")
+		h.create(dup)
+		h.eventually("a route with two policies is blocked", func() error {
+			prices, err := h.prices()
+			if err != nil {
+				return err
+			}
+			if why, ok := prices.Blocked("httproute/shop/metered"); !ok || !strings.Contains(why, "both target this route") {
+				return fmt.Errorf("blocked = %v (%q)", ok, why)
+			}
+			if _, ok := prices.Rules(rulesRoute); !ok {
+				return errors.New("the other route was disturbed")
+			}
+			return nil
+		})
+		h.must(c.Delete(ctx, dup))
+		h.eventually("decided by its rules again", func() error {
+			prices, err := h.prices()
+			if err != nil {
+				return err
+			}
+			if b, ok := prices.Rules("httproute/shop/metered"); !ok || b.Document != otherDoc.ID {
+				return fmt.Errorf("route = %+v, %v", b, ok)
+			}
+			return nil
+		})
+
+		h.must(c.Delete(ctx, other))
+		h.eventually("its document and route removed, the other's kept", func() error {
+			if err := h.noData(pricing.PolicyKey(otherDoc.ID)); err != nil {
+				return err
+			}
+			prices, err := h.prices()
+			if err != nil {
+				return err
+			}
+			if _, ok := prices.Rules("httproute/shop/metered"); ok {
+				return errors.New("route still listed")
+			}
+			return h.document(key, doc.Body)
+		})
 	})
 
-	t.Run("platform schema refuses", func(t *testing.T) {
+	t.Run("rules schema refuses", func(t *testing.T) {
 		h.t = t
+		limit := func(key string, quota int64, window string) *v1alpha1.RuleLimit {
+			return &v1alpha1.RuleLimit{Key: key, Quota: quota, Window: window}
+		}
 		cases := []struct {
 			name string
 			edit func(*v1alpha1.PaymentPolicy)
 			want string
 		}{
-			{"platform and a price", func(p *v1alpha1.PaymentPolicy) { p.Spec.Price = "1000" }, "set either platform"},
-			{"neither", func(p *v1alpha1.PaymentPolicy) { p.Spec.Platform = nil }, "set either platform"},
+			{"rules and a price", func(p *v1alpha1.PaymentPolicy) { p.Spec.Price = "1000" }, "set either price"},
+			{"neither", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules = nil }, "set either price"},
+			{"no network", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = "" }, "spec.network"},
+			{"no payTo", func(p *v1alpha1.PaymentPolicy) { p.Spec.PayTo = "" }, "spec.payTo"},
 			{"async", func(p *v1alpha1.PaymentPolicy) { p.Spec.CaptureMode = "Async" }, "captureMode must be Sync"},
-			{"project not a UUID", func(p *v1alpha1.PaymentPolicy) { p.Spec.Platform.ProjectID = "my-project" }, "spec.platform.projectId"},
-			{"noPolicy", func(p *v1alpha1.PaymentPolicy) { p.Spec.Platform.NoPolicy = "Maybe" }, "spec.platform.noPolicy"},
+			{"unmatched", func(p *v1alpha1.PaymentPolicy) { p.Spec.Unmatched = "Maybe" }, "spec.unmatched"},
+			{"header", func(p *v1alpha1.PaymentPolicy) { p.Spec.ClientIP = &v1alpha1.ClientIP{Header: "x forwarded"} }, "spec.clientIP.header"},
+			{"65 rules", func(p *v1alpha1.PaymentPolicy) {
+				for i := range 63 {
+					p.Spec.Rules = append(p.Spec.Rules, v1alpha1.Rule{Name: fmt.Sprintf("r%d", i), Match: v1alpha1.RuleMatch{Path: "/x"}, Action: "Allow"})
+				}
+			}, "spec.rules"},
+			{"duplicate name", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[1].Name = "free" }, "Duplicate value"},
+			{"rule name", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Name = "Free/1" }, "spec.rules[0].name"},
+			{"action", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Action = "Redirect" }, "spec.rules[0].action"},
+			{"charge without a price", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[1].Price = "" }, "price is set exactly when action is Charge"},
+			{"price on an allow", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Price = "1000" }, "price is set exactly when action is Charge"},
+			{"unit mistake", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[1].Price = "0.001" }, "spec.rules[1].price"},
+			{"deny on an allow", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Deny = &v1alpha1.RuleDeny{Status: 404} }, "deny applies only when action is Deny"},
+			{"description on an allow", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Description = "x" }, "description applies only when action is Charge"},
+			{"deny status", func(p *v1alpha1.PaymentPolicy) {
+				p.Spec.Rules[0].Action, p.Spec.Rules[0].Deny = "Deny", &v1alpha1.RuleDeny{Status: 302}
+			}, "spec.rules[0].deny.status"},
+			{"deny code", func(p *v1alpha1.PaymentPolicy) {
+				p.Spec.Rules[0].Action, p.Spec.Rules[0].Deny = "Deny", &v1alpha1.RuleDeny{Code: "Not For Sale"}
+			}, "spec.rules[0].deny.code"},
+			{"path", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Match.Path = "free" }, "spec.rules[0].match.path"},
+			{"path with a query", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Match.Path = "/free?x=1" }, "spec.rules[0].match.path"},
+			{"method", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Match.Methods = []string{"HEAD"} }, "spec.rules[0].match.methods"},
+			{"ipIn", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].Match.IPIn = []string{"10.0.0.1"} }, "must be a CIDR range"},
+			{"origin with a path", func(p *v1alpha1.PaymentPolicy) {
+				p.Spec.Rules[0].Match.SignatureAgents = []string{"https://agent.example/"}
+			}, "spec.rules[0].match.signatureAgents"},
+			{"http origin", func(p *v1alpha1.PaymentPolicy) {
+				p.Spec.Rules[0].Match.SignatureAgents = []string{"http://agent.example"}
+			}, "spec.rules[0].match.signatureAgents"},
+			{"limit key", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].RateLimit = limit("Caller", 1, "1m") }, "spec.rules[0].rateLimit.key"},
+			{"quota", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].FreeQuota = limit("IP", 0, "1m") }, "spec.rules[0].freeQuota.quota"},
+			{"window with a fraction", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].RateLimit = limit("IP", 1, "1.5s") }, "spec.rules[0].rateLimit.window"},
+			{"window without a unit", func(p *v1alpha1.PaymentPolicy) { p.Spec.Rules[0].RateLimit = limit("IP", 1, "60") }, "spec.rules[0].rateLimit.window"},
 		}
 		for _, cs := range cases {
-			p := platformPolicy("shop", "bad-"+strings.ReplaceAll(cs.name, " ", "-"), "radius-platform")
+			p := rulesPolicy("shop", "bad-"+strings.ReplaceAll(cs.name, " ", "-"))
 			cs.edit(p)
 			err := c.Create(ctx, p)
 			if err == nil || !apierrors.IsInvalid(err) || !strings.Contains(err.Error(), cs.want) {
 				t.Errorf("%s: err = %v, want Invalid mentioning %s", cs.name, err, cs.want)
 			}
+			if err == nil {
+				_ = c.Delete(ctx, p)
+			}
 		}
+		// unmatched and clientIP belong to rules.
+		for name, edit := range map[string]func(*v1alpha1.PaymentPolicy){
+			"unmatched": func(p *v1alpha1.PaymentPolicy) { p.Spec.Unmatched = "Allow" },
+			"clientIP":  func(p *v1alpha1.PaymentPolicy) { p.Spec.ClientIP = &v1alpha1.ClientIP{Header: "x-forwarded-for"} },
+		} {
+			p := policy("shop", "bad-simple-"+strings.ToLower(name), "catalog", "1000")
+			edit(p)
+			if err := c.Create(ctx, p); err == nil || !strings.Contains(err.Error(), "apply only with rules") {
+				t.Errorf("%s on a simple policy: err = %v", name, err)
+			}
+		}
+		// A rules policy as a user writes it gets Sync and no unmatched default (Deny applies).
 		var pp v1alpha1.PaymentPolicy
-		h.must(c.Get(ctx, client.ObjectKey{Namespace: "shop", Name: "metered"}, &pp))
-		if pp.Spec.Platform.NoPolicy != "Deny" || pp.Spec.Platform.CredentialsSecretRef.Key != "apiKey" {
-			t.Errorf("defaults: noPolicy %q, key %q", pp.Spec.Platform.NoPolicy, pp.Spec.Platform.CredentialsSecretRef.Key)
+		h.must(c.Get(ctx, rulesKey, &pp))
+		if pp.Spec.CaptureMode != "Sync" || pp.Spec.FailureMode != "Closed" || pp.Spec.Unmatched != "Allow" {
+			t.Errorf("stored: captureMode %q, failureMode %q, unmatched %q", pp.Spec.CaptureMode, pp.Spec.FailureMode, pp.Spec.Unmatched)
 		}
 	})
 
-	// A policy naming a signature agent: the controller fetches that origin's key directory
-	// into the ConfigMap for the filter, says so in Synced, and drops it when no policy
+	// A rule naming a signature agent: the controller fetches that origin's key directory
+	// into the ConfigMap for the filter, says so in Compiled, and drops it when no rule
 	// names the origin any more.
 	t.Run("signature agent keys", func(t *testing.T) {
 		h.t = t
-		fp.set(agentDoc(t, 5, fd.URL), 0)
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, rulesKey, &pp))
+		pp.Spec.Rules[0].Match.SignatureAgents = []string{fd.URL}
+		h.must(c.Update(ctx, &pp))
 		h.eventually("keys in the ConfigMap", func() error {
 			cm, err := h.tryGet(configMapGVK, "x402-system", "x402-prices")
 			if err != nil {
@@ -449,41 +606,72 @@ func TestReconciler(t *testing.T) {
 			}
 			return nil
 		})
-		h.eventually("Synced names the origin", func() error {
-			return h.synced("shop", "metered", metav1.ConditionTrue, v1alpha1.ReasonSynced, "signature agents: "+fd.URL+" 1 keys")
+		h.eventually("Compiled names the origin", func() error {
+			return h.compiled("demo", "httpbin-rules", metav1.ConditionTrue, v1alpha1.ReasonCompiled, "signature agents: "+fd.URL+" 1 keys")
 		})
 
-		fp.set(docVersion(t, 6), 0)
-		h.eventually("keys removed with the rule", func() error {
-			cm, err := h.tryGet(configMapGVK, "x402-system", "x402-prices")
+		h.must(c.Get(ctx, rulesKey, &pp))
+		pp.Spec.Rules[0].Match.SignatureAgents = nil
+		h.must(c.Update(ctx, &pp))
+		h.eventually("keys removed with the rule's match", func() error { return h.noData(pricing.AgentsKey) })
+	})
+
+	t.Run("rules policy deleted", func(t *testing.T) {
+		h.t = t
+		key, _ := stored()
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, rulesKey, &pp))
+		h.must(c.Delete(ctx, &pp))
+		h.eventually("document and route removed", func() error {
+			if err := h.noData(key); err != nil {
+				return err
+			}
+			prices, err := h.prices()
 			if err != nil {
 				return err
 			}
-			if _, ok, _ := unstructured.NestedString(cm.Object, "data", pricing.AgentsKey); ok {
-				return errors.New("still there")
+			if _, ok := prices.Rules(rulesRoute); ok {
+				return errors.New("route still listed")
 			}
 			return nil
 		})
 	})
 
-	t.Run("platform policy deleted", func(t *testing.T) {
+	// A simple policy carries no Compiled condition.
+	t.Run("no Compiled condition without rules", func(t *testing.T) {
 		h.t = t
-		h.must(c.Delete(ctx, platformPolicy("shop", "metered", "")))
-		h.eventually("document removed from the ConfigMap", func() error {
-			cm, err := h.tryGet(configMapGVK, "x402-system", "x402-prices")
-			if err != nil {
-				return err
-			}
-			if _, ok, _ := unstructured.NestedString(cm.Object, "data", docKey); ok {
-				return errors.New("still there")
-			}
-			return nil
-		})
+		var pp v1alpha1.PaymentPolicy
+		h.must(c.Get(ctx, client.ObjectKey{Namespace: "demo", Name: "httpbin"}, &pp))
+		if meta.FindStatusCondition(pp.Status.Ancestors[0].Conditions, v1alpha1.ConditionCompiled) != nil {
+			t.Error("a simple policy has a Compiled condition")
+		}
 	})
 }
 
-// synced checks a platform policy's Synced condition; the message must contain msg.
-func (h *harness) synced(ns, name string, status metav1.ConditionStatus, reason, msg string) error {
+// noData checks the ConfigMap has no such key.
+func (h *harness) noData(key string) error {
+	cm, err := h.tryGet(configMapGVK, "x402-system", "x402-prices")
+	if err != nil {
+		return err
+	}
+	if _, ok, _ := unstructured.NestedString(cm.Object, "data", key); ok {
+		return fmt.Errorf("%s is still there", key)
+	}
+	return nil
+}
+
+// fromFileDoc is the i-th YAML document of a file.
+func (h *harness) fromFileDoc(path string, i int) *unstructured.Unstructured {
+	h.t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(path)) // a fixture in the repo, not user input
+	h.must(err)
+	u := &unstructured.Unstructured{}
+	h.must(yaml.Unmarshal([]byte(strings.Split(string(raw), "\n---\n")[i]), &u.Object))
+	return u
+}
+
+// compiled checks a rules policy's Compiled condition; the message must contain msg.
+func (h *harness) compiled(ns, name string, status metav1.ConditionStatus, reason, msg string) error {
 	var pp v1alpha1.PaymentPolicy
 	if err := h.c.Get(h.ctx, client.ObjectKey{Namespace: ns, Name: name}, &pp); err != nil {
 		return err
@@ -491,14 +679,14 @@ func (h *harness) synced(ns, name string, status metav1.ConditionStatus, reason,
 	if len(pp.Status.Ancestors) != 1 {
 		return fmt.Errorf("ancestors = %d", len(pp.Status.Ancestors))
 	}
-	cond := meta.FindStatusCondition(pp.Status.Ancestors[0].Conditions, v1alpha1.ConditionSynced)
+	cond := meta.FindStatusCondition(pp.Status.Ancestors[0].Conditions, v1alpha1.ConditionCompiled)
 	if cond == nil || cond.Status != status || cond.Reason != reason || !strings.Contains(cond.Message, msg) {
-		return fmt.Errorf("Synced = %+v, want %s/%s containing %q", cond, status, reason, msg)
+		return fmt.Errorf("Compiled = %+v, want %s/%s containing %q", cond, status, reason, msg)
 	}
 	return nil
 }
 
-// document checks the ConfigMap holds exactly this compiled policy under key.
+// document checks the ConfigMap holds exactly this policy document under key.
 func (h *harness) document(key string, want []byte) error {
 	cm, err := h.tryGet(configMapGVK, "x402-system", "x402-prices")
 	if err != nil {

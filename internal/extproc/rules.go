@@ -18,8 +18,8 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-// A route governed by a Radius Platform project is decided by its compiled policy (gate
-// standard §2, §4, §5): select the first matching rule, count the request against the rule's
+// A route of a rules policy is decided by its policy document (gate standard §2, §4,
+// §5): select the first matching rule, count the request against the rule's
 // limits in Redis (shared by every filter replica), decide, respond.
 //
 // The path the policy is evaluated on is Envoy's :path, which Envoy has already normalized
@@ -27,11 +27,11 @@ import (
 // receives, so a rule cannot be dodged with /free/../paid. The standard says to compare the
 // path as the client sent it; this is a stated deviation.
 
-// Decisions on a platform route.
+// Decisions on a rules route.
 const (
 	RuleAllowed       Decision = "rule_allowed"       // continue: the deciding rule, or the policy's default, allows it
 	RuleDenied        Decision = "rule_denied"        // the rule's status and {"code"}: a deny action, a rate limit, or no matching rule
-	PolicyUnavailable Decision = "policy_unavailable" // 503: no compiled policy was ever loaded and noPolicy is deny
+	PolicyUnavailable Decision = "policy_unavailable" // 503: no policy document is loaded and noPolicy is deny
 	// A charge rule's requests take the paid path's decisions (payment_required,
 	// payment_accepted, settled, ...), as on a priced route.
 )
@@ -47,19 +47,19 @@ func (s *Server) WithCounters(c *counter.Store) *Server {
 	return s
 }
 
-// platformRequest decides a request on a platform route.
-func (s *Server) platformRequest(ctx context.Context, req *extprocv3.ProcessingRequest, h map[string]string, st *request, key string, table *pricing.Prices, pr pricing.PlatformRoute) *extprocv3.ProcessingResponse {
-	st.log = st.log.With("project", pr.Project)
-	pol := table.Policy(pr.Project)
+// rulesRequest decides a request on a rules route.
+func (s *Server) rulesRequest(ctx context.Context, req *extprocv3.ProcessingRequest, h map[string]string, st *request, key string, table *pricing.Prices, pr pricing.RulesRoute) *extprocv3.ProcessingResponse {
+	st.log = st.log.With("policy", pr.Document)
+	pol := table.Policy(pr.Document)
 	if pol == nil {
-		// Never loaded: the controller has not fetched it yet, or it never validated.
+		// Never loaded: the document is missing beside the table, or it never validated.
 		d := policy.NoPolicy(pr.NoPolicy)
 		st.log = st.log.With("noPolicy", pr.NoPolicy)
 		return s.respondRule(st, d, 0)
 	}
 
 	// The downstream peer's address is what client_ip: remote_addr means. The controller
-	// asks Envoy for it on platform routes.
+	// asks Envoy for it on rules routes.
 	remote := policy.ParseIP(remoteAddr(req))
 	r := policy.Request{
 		Method: h[":method"],
@@ -70,7 +70,7 @@ func (s *Server) platformRequest(ctx context.Context, req *extprocv3.ProcessingR
 		}, remote),
 		Now: uint64(s.now().Unix()), //nolint:gosec // a wall clock after 1970
 	}
-	if dirs := table.Directories(pr.Project); dirs != nil {
+	if dirs := table.Directories(pr.Document); dirs != nil {
 		r.Agent = s.signatureAgent(h, dirs, st)
 	}
 	var d policy.Decision
@@ -81,7 +81,7 @@ func (s *Server) platformRequest(ctx context.Context, req *extprocv3.ProcessingR
 	}
 	if d.Type == policy.TypePaymentRequired {
 		st.log = st.log.With("policyVersion", pol.Version, "rule", d.Rule)
-		return withRuleHeaders(s.platformCharge(ctx, h, st, key, d, table), d.Headers)
+		return withRuleHeaders(s.rulesCharge(ctx, h, st, key, d, table), d.Headers)
 	}
 	return s.respondRule(st, d, pol.Version)
 }
@@ -158,7 +158,7 @@ func (s *Server) respondRule(st *request, d policy.Decision, version uint64) *ex
 		log.Info("denied", "decision", decision, "status", d.Status, "code", d.Code)
 		return immediate(d.Status, hdr, append(body, '\n'), decision)
 
-	default: // payment_required is answered by platformCharge; anything else is a bug
+	default: // payment_required is answered by rulesCharge; anything else is a bug
 		log.Error("unknown decision type; refused", "decision", PolicyInvalid, "type", d.Type)
 		return plain(http.StatusServiceUnavailable, "x402 filter: this route's policy could not be applied\n", PolicyInvalid)
 	}

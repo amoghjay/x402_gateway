@@ -1,5 +1,5 @@
 // Package webbotauth verifies Web Bot Auth request signatures (RFC 9421 HTTP message
-// signatures, Ed25519) the way the Radius gate standard §4.1 asks: a request's signature
+// signatures, Ed25519) the way the gate standard §4.1 asks: a request's signature
 // agent is the origin its Signature-Agent names, when the request carries a current
 // signature covering @authority that verifies against a key that origin publishes in its
 // directory. Anything it cannot verify reads as no signature agent: the caller never refuses

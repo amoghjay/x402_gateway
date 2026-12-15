@@ -37,15 +37,17 @@ func TestGeneratedCRD(t *testing.T) {
 	}
 
 	spec := path(v, "schema", "openAPIV3Schema", "properties", "spec").(map[string]any)
-	// network, price and payTo are required unless spec.platform is set: a CEL rule, below.
-	if got := spec["required"]; !reflect.DeepEqual(got, []any{"targetRef"}) {
+	// network and payTo are required in both forms; price or rules is a CEL rule, below.
+	if got := spec["required"]; !reflect.DeepEqual(got, []any{"network", "payTo", "targetRef"}) {
 		t.Errorf("spec.required = %v", got)
 	}
 	var specRules []string
 	for _, r := range spec["x-kubernetes-validations"].([]any) {
 		specRules = append(specRules, path(r, "rule").(string))
 	}
-	if len(specRules) != 2 || !strings.HasPrefix(specRules[0], "has(self.platform) ? ") || !strings.Contains(specRules[1], "self.captureMode == 'Sync'") {
+	if len(specRules) != 3 || specRules[0] != "has(self.price) != has(self.rules)" ||
+		specRules[1] != "!has(self.rules) || !has(self.captureMode) || self.captureMode == 'Sync'" ||
+		specRules[2] != "has(self.rules) || (!has(self.unmatched) && !has(self.clientIP))" {
 		t.Errorf("spec rules = %q", specRules)
 	}
 	props := spec["properties"].(map[string]any)
@@ -69,7 +71,12 @@ func TestGeneratedCRD(t *testing.T) {
 		{"captureMode", "enum", []any{"Async", "Sync"}},
 		{"captureMode", "default", "Sync"},
 		{"description", "maxLength", float64(256)},
-		{"platform", "required", []any{"credentialsSecretRef", "organizationId", "projectId"}},
+		{"unmatched", "enum", []any{"Allow", "Deny"}},
+		{"unmatched", "default", nil}, // a default would be stamped on simple policies too
+		{"rules", "minItems", float64(1)},
+		{"rules", "maxItems", float64(64)},
+		{"rules", "x-kubernetes-list-type", "map"},
+		{"rules", "x-kubernetes-list-map-keys", []any{"name"}}, // rule names are unique
 	}
 	for _, c := range checks {
 		if got := path(props, c.field, c.key); !reflect.DeepEqual(got, c.want) {
@@ -90,24 +97,69 @@ func TestGeneratedCRD(t *testing.T) {
 	if got := path(props, "help", "properties", "message", "maxLength"); got != float64(200) {
 		t.Errorf("help.message.maxLength = %v", got)
 	}
-	platform := path(props, "platform", "properties").(map[string]any)
-	if _, ok := platform["apiURL"]; ok {
-		t.Error("spec.platform.apiURL exists: the API a credential is sent to must be the operator's choice")
-	}
-	for _, c := range []struct {
-		field, key string
-		want       any
-	}{
-		{"noPolicy", "enum", []any{"Allow", "Deny"}},
-		{"noPolicy", "default", "Deny"},
-		{"projectId", "pattern", "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
-	} {
-		if got := path(platform, c.field, c.key); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("spec.platform.%s.%s = %#v, want %#v", c.field, c.key, got, c.want)
+	for _, gone := range []string{"platform"} {
+		if _, ok := props[gone]; ok {
+			t.Errorf("spec.%s is still in the schema", gone)
 		}
 	}
-	if got := path(platform, "credentialsSecretRef", "properties", "key", "default"); got != "apiKey" {
-		t.Errorf("credentialsSecretRef.key default = %v", got)
+
+	rule := path(props, "rules", "items").(map[string]any)
+	if got := rule["required"]; !reflect.DeepEqual(got, []any{"action", "match", "name"}) {
+		t.Errorf("rule.required = %v", got)
+	}
+	var ruleRules []string
+	for _, r := range rule["x-kubernetes-validations"].([]any) {
+		ruleRules = append(ruleRules, path(r, "rule").(string))
+	}
+	if want := []string{
+		"(self.action == 'Charge') == has(self.price)",
+		"!has(self.deny) || self.action == 'Deny'",
+		"!has(self.description) || self.action == 'Charge'",
+	}; !reflect.DeepEqual(ruleRules, want) {
+		t.Errorf("rule rules = %q", ruleRules)
+	}
+	rp := rule["properties"].(map[string]any)
+	limit := []any{"key", "quota", "window"}
+	for _, c := range []struct {
+		field []string
+		want  any
+	}{
+		{[]string{"name", "pattern"}, "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+		{[]string{"action", "enum"}, []any{"Allow", "Deny", "Charge"}},
+		// The same pattern and bound as spec.price.
+		{[]string{"price", "pattern"}, "^[0-9]+$"},
+		{[]string{"price", "maxLength"}, float64(15)},
+		{[]string{"description", "maxLength"}, float64(256)},
+		{[]string{"deny", "properties", "status", "minimum"}, float64(400)},
+		{[]string{"deny", "properties", "status", "maximum"}, float64(599)},
+		{[]string{"deny", "properties", "code", "pattern"}, "^[a-z0-9_]+$"},
+		{[]string{"match", "required"}, []any{"path"}},
+		{[]string{"match", "properties", "path", "pattern"}, `^/[^\s?#]*$`},
+		{[]string{"match", "properties", "path", "maxLength"}, float64(512)},
+		{[]string{"match", "properties", "methods", "items", "enum"}, []any{"GET", "POST", "PUT", "PATCH", "DELETE"}},
+		{[]string{"match", "properties", "methods", "maxItems"}, float64(5)},
+		{[]string{"match", "properties", "ipIn", "maxItems"}, float64(64)},
+		{[]string{"match", "properties", "signatureAgents", "maxItems"}, float64(16)},
+		{[]string{"match", "properties", "signatureAgents", "items", "pattern"}, "^https://[a-z0-9.-]+(:[0-9]{1,5})?$"},
+		{[]string{"rateLimit", "required"}, limit},
+		{[]string{"freeQuota", "required"}, limit},
+		// "Caller" is not offered: the filter does not authenticate callers.
+		{[]string{"rateLimit", "properties", "key", "enum"}, []any{"IP", "Global", "Agent"}},
+		{[]string{"freeQuota", "properties", "key", "enum"}, []any{"IP", "Global", "Agent"}},
+		{[]string{"rateLimit", "properties", "quota", "minimum"}, float64(1)},
+		{[]string{"rateLimit", "properties", "window", "pattern"}, "^([0-9]{1,5}h)?([0-9]{1,5}m)?([0-9]{1,7}s)?$"},
+		{[]string{"rateLimit", "properties", "window", "minLength"}, float64(2)},
+	} {
+		if got := path(rp, c.field...); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("rule.%s = %#v, want %#v", strings.Join(c.field, "."), got, c.want)
+		}
+	}
+	cidr, _ := path(rp, "match", "properties", "ipIn", "x-kubernetes-validations").([]any)
+	if len(cidr) != 1 || path(cidr[0], "rule") != "self.all(c, isCIDR(c))" {
+		t.Errorf("ipIn rule = %v", cidr)
+	}
+	if got := path(props, "clientIP", "properties", "header", "pattern"); got != "^[A-Za-z0-9_-]+$" {
+		t.Errorf("clientIP.header.pattern = %v", got)
 	}
 
 	// Status is the Gateway API PolicyStatus: ancestors, capped at 16 (GEP-713).
@@ -121,7 +173,7 @@ func TestGeneratedCRD(t *testing.T) {
 	for _, c := range cols {
 		names = append(names, path(c, "name"))
 	}
-	if want := []any{"Route", "Network", "Price", "Project", "Accepted", "Reason", "Synced", "Age"}; !reflect.DeepEqual(names, want) {
+	if want := []any{"Route", "Network", "Price", "Accepted", "Reason", "Compiled", "Age"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("printer columns = %v, want %v", names, want)
 	}
 }

@@ -48,7 +48,7 @@ type Requirements struct {
 	MaxTimeoutSeconds int         `json:"maxTimeoutSeconds"`
 	Extra             *ExactExtra `json:"extra,omitempty"`
 
-	// ExtraRaw, when set, is the `extra` object exactly as a Radius Platform compiled
+	// ExtraRaw, when set, is the `extra` object exactly as a compiled
 	// policy wrote it, and is what gets encoded in place of Extra, so a field this package
 	// does not model still reaches the buyer and the facilitator. Extra holds the fields
 	// that are read here. Decoding never sets it. A string, not json.RawMessage, so that

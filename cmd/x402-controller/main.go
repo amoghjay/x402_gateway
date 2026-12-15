@@ -8,23 +8,20 @@
 // the health address. The filter does not depend on this process: if it is down, the
 // last price table and the existing EnvoyExtensionPolicies keep working as they are.
 //
-// A PaymentPolicy may instead name a Radius Platform project (spec.platform). The leader
-// then polls that project's compiled policy and stores it beside the price table; the
-// controller is the only part of the gate that talks to the Platform.
+// A PaymentPolicy with rules (spec.rules) is compiled into a policy document, stored beside
+// the price table. The leader also fetches the Web Bot Auth key directories of the signature
+// agents those rules name; that is the controller's only outbound call.
 //
-// `x402-controller sync` does the Platform half without a cluster: it keeps one project's
-// compiled policy in a directory that a filter reads with -prices-dir (internal/controller
-// Standalone).
+// `x402-controller compile` does the same without a cluster: it compiles a PaymentPolicy
+// manifest into the files a filter reads with -prices-dir (compile.go).
 package main
 
 import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -39,7 +36,6 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/controller"
 	"github.com/amoghjay/x402_gateway/internal/metrics"
-	"github.com/amoghjay/x402_gateway/internal/platform"
 )
 
 func main() {
@@ -54,11 +50,9 @@ func main() {
 	filterName := flag.String("filter-service", "x402-filter", "name of the filter's Service")
 	filterPort := flag.Int64("filter-port", 9002, "ext_proc port of the filter's Service")
 	networks := flag.String("networks", chain.BaseSepolia.Name, "comma-separated networks a policy may charge on")
-	platformURL := flag.String("platform-api-url", platform.DefaultBaseURL, "the Radius Platform API that spec.platform projects are read from")
-	pollInterval := flag.Duration("platform-poll-interval", controller.DefaultPollInterval, "how often each Radius Platform project's compiled policy is fetched (±10 %); at least 1s")
 	debug := flag.Bool("debug", false, "debug logging")
-	if len(os.Args) > 1 && os.Args[1] == "sync" {
-		os.Exit(runSync(os.Args[2:], os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == "compile" {
+		os.Exit(runCompile(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	flag.Parse()
 
@@ -75,34 +69,27 @@ func main() {
 	// controller-runtime logs through logr; route it to the same JSON stream.
 	ctrl.SetLogger(logr.FromSlogHandler(log.Handler()))
 
-	if err := run(log, *healthAddr, *metricsAddr, *leaderElect, *pricesNamespace, *pricesName, *grantName, *filterNamespace, *filterName, *filterPort, *networks, *platformURL, *pollInterval); err != nil {
+	if err := run(log, *healthAddr, *metricsAddr, *leaderElect, *pricesNamespace, *pricesName, *grantName, *filterNamespace, *filterName, *filterPort, *networks); err != nil {
 		log.Error("exit", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, healthAddr, metricsAddr string, leaderElect bool, pricesNamespace, pricesName, grantName, filterNamespace, filterName string, filterPort int64, networks, platformURL string, pollInterval time.Duration) error {
+func run(log *slog.Logger, healthAddr, metricsAddr string, leaderElect bool, pricesNamespace, pricesName, grantName, filterNamespace, filterName string, filterPort int64, networks string) error {
 	if pricesNamespace == "" {
 		return fmt.Errorf("-prices-namespace is empty and POD_NAMESPACE is unset")
-	}
-	if pollInterval < time.Second {
-		return fmt.Errorf("-platform-poll-interval %v: the gate standard allows at most one fetch a second", pollInterval)
 	}
 	if filterNamespace == "" {
 		filterNamespace = pricesNamespace
 	}
-	var profiles []chain.Profile
-	for _, n := range strings.Split(networks, ",") {
-		p, err := chain.Lookup(strings.TrimSpace(n))
-		if err != nil {
-			return err
-		}
-		profiles = append(profiles, p)
+	profiles, err := parseNetworks(networks)
+	if err != nil {
+		return err
 	}
 
 	// controller-runtime serves its own registry (reconciles, errors, work queue); ours adds
-	// the build and the Platform fetches to it.
-	ctrlmetrics.Registry.MustRegister(metrics.BuildInfo, metrics.PlatformFetches)
+	// the build to it.
+	ctrlmetrics.Registry.MustRegister(metrics.BuildInfo)
 	metrics.SetBuildInfo(buildinfo.Version, "controller")
 
 	scheme := runtime.NewScheme()
@@ -135,23 +122,10 @@ func run(log *slog.Logger, healthAddr, metricsAddr string, leaderElect bool, pri
 		return err
 	}
 
-	// Radius Platform projects: credentials are Secrets in this namespace, read by name with
-	// the uncached reader, so the controller never lists or watches Secrets.
-	if _, err := (platform.Project{BaseURL: platformURL, OrganizationID: "o", ProjectID: "p"}).URL(); err != nil {
-		return fmt.Errorf("-platform-api-url: %w", err)
-	}
-	poller := controller.NewPoller()
-	poller.BaseURL = platformURL
-	poller.Policies = mgr.GetClient()
-	poller.Secrets = mgr.GetAPIReader()
-	poller.Namespace = pricesNamespace
-	poller.Interval = pollInterval
-	poller.Log = log
-	poller.Fetcher = &platform.Client{
-		HTTP:      &http.Client{Timeout: platform.DefaultTimeout},
-		UserAgent: "x402-envoy-gate/" + buildinfo.Version,
-		Instance:  os.Getenv("POD_NAME"),
-	}
+	// The key directories of the signature agents that policy rules name.
+	directories := controller.NewDirectories()
+	directories.UserAgent = "x402-controller/" + buildinfo.Version
+	directories.Log = log
 
 	r := &controller.Reconciler{
 		Client:          mgr.GetClient(),
@@ -162,12 +136,25 @@ func run(log *slog.Logger, healthAddr, metricsAddr string, leaderElect bool, pri
 		PricesName:      pricesName,
 		GrantName:       grantName,
 		Networks:        profiles,
-		Poller:          poller,
+		Directories:     directories,
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("controller: %w", err)
 	}
 
-	log.Info("starting", "prices", pricesNamespace+"/"+pricesName, "filter", filterNamespace+"/"+filterName, "networks", networks, "leaderElection", leaderElect, "platformAPI", platformURL)
+	log.Info("starting", "prices", pricesNamespace+"/"+pricesName, "filter", filterNamespace+"/"+filterName, "networks", networks, "leaderElection", leaderElect)
 	return mgr.Start(ctrl.SetupSignalHandler())
+}
+
+// parseNetworks reads a comma-separated list of network names.
+func parseNetworks(names string) ([]chain.Profile, error) {
+	var profiles []chain.Profile
+	for _, n := range strings.Split(names, ",") {
+		p, err := chain.Lookup(strings.TrimSpace(n))
+		if err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, p)
+	}
+	return profiles, nil
 }

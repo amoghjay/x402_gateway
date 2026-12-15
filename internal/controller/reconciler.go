@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/amoghjay/x402_gateway/api/v1alpha1"
 	"github.com/amoghjay/x402_gateway/internal/chain"
+	compiled "github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
@@ -50,7 +50,9 @@ type Reconciler struct {
 	PricesName      string          // the ConfigMap the filter watches
 	GrantName       string          // the ReferenceGrant in PricesNamespace
 	Networks        []chain.Profile // networks a policy may charge on
-	Poller          *Poller         // reads Radius Platform projects; nil disables spec.platform
+	// Directories fetches the key directories of the signature agents that rules name. Nil:
+	// none are fetched, and rules that match on a signature agent never match.
+	Directories *Directories
 }
 
 // SetupWithManager registers the index and the three watches: the policies themselves,
@@ -72,10 +74,10 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&v1alpha1.PaymentPolicy{}).
 		Owns(eep).
 		WatchesMetadata(route, handler.EnqueueRequestsFromMapFunc(r.policiesForRoute))
-	if r.Poller != nil {
-		// A project's new version or fetch error re-reconciles the policies naming it.
-		b = b.WatchesRawSource(r.Poller.Source())
-		if err := mgr.Add(r.Poller); err != nil {
+	if r.Directories != nil {
+		// A signature agent's new keys or fetch error re-reconciles the policies naming it.
+		b = b.WatchesRawSource(r.Directories.Source())
+		if err := mgr.Add(r.Directories); err != nil {
 			return err
 		}
 	}
@@ -107,74 +109,52 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	var all v1alpha1.PaymentPolicyList
-	if err := r.List(ctx, &all); err != nil {
-		return ctrl.Result{}, err
-	}
-	cond, err := r.reconcilePolicy(ctx, &pp, all.Items)
+	cond, err := r.reconcilePolicy(ctx, &pp)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if pp.Spec.Platform != nil {
-		// After a restart, resume from the document the filter enforces before reporting
-		// on it, so the status does not flap to Pending while the first fetch runs.
-		if _, err := r.policyDocuments(ctx, map[string]bool{projectID(pp.Spec.Platform): true}); err != nil {
-			return ctrl.Result{}, err
-		}
+	// The table first, so the Compiled condition reports the keys project has just seeded
+	// or named, and a status write that fails never holds the table back.
+	if err := r.project(ctx); err != nil {
+		return ctrl.Result{}, err
 	}
-	synced := r.syncedCondition(&pp)
-	if err := r.setConditions(ctx, &pp, cond, synced); err != nil {
+	if err := r.setConditions(ctx, &pp, cond, r.compiledCondition(&pp)); err != nil {
 		return ctrl.Result{}, err
 	}
 	r.Log.Info("reconciled", "policy", req.String(), "accepted", cond.Status, "reason", cond.Reason)
-	return ctrl.Result{}, r.project(ctx)
+	return ctrl.Result{}, nil
 }
 
-// syncedCondition is a platform policy's Synced condition, from the Poller's state of its
-// project; nil for a policy without spec.platform.
-func (r *Reconciler) syncedCondition(pp *v1alpha1.PaymentPolicy) *metav1.Condition {
-	if pp.Spec.Platform == nil {
+// compiledCondition is a rules policy's Compiled condition: whether its rules compile, and
+// the keys held for the signature agents they name. Nil for a policy without rules.
+func (r *Reconciler) compiledCondition(pp *v1alpha1.PaymentPolicy) *metav1.Condition {
+	if len(pp.Spec.Rules) == 0 {
 		return nil
 	}
-	c := &metav1.Condition{Type: v1alpha1.ConditionSynced, Status: metav1.ConditionFalse}
-	id := pp.Spec.Platform.ProjectID
-	if r.Poller == nil {
-		c.Reason, c.Message = string(v1alpha1.ReasonInvalid), "this controller was started without Radius Platform support"
+	c := &metav1.Condition{Type: v1alpha1.ConditionCompiled, Status: metav1.ConditionFalse}
+	doc, err := Compile(pp, r.Networks)
+	if err != nil {
+		c.Reason, c.Message = v1alpha1.ReasonCompileInvalid, clipMessage(err.Error()+"; the route answers 503 until this is fixed")
 		return c
 	}
-	st, ok := r.Poller.State(id)
-	if !ok || !st.Tried {
-		r.Poller.Kick()
-	}
-	enforcing := "no compiled policy loaded yet, so the route answers per noPolicy"
-	if st.Version > 0 {
-		enforcing = fmt.Sprintf("version %d stays in force", st.Version)
-	}
-	switch {
-	case st.Err != "":
-		c.Reason, c.Message = st.Reason, st.Err+"; "+enforcing
-	case st.Version == 0:
-		c.Reason, c.Message = v1alpha1.ReasonPending, "waiting for the first fetch of project "+id
-	default:
-		c.Status, c.Reason = metav1.ConditionTrue, v1alpha1.ReasonSynced
-		c.Message = fmt.Sprintf("version %d of project %s loaded", st.Version, id)
-		if len(st.Warnings) > 0 {
-			c.Message += "; " + strings.Join(st.Warnings, "; ")
-		}
-		if agents := r.agentsStatus(id); agents != "" {
-			c.Message += "; signature agents: " + agents
-		}
+	c.Status, c.Reason = metav1.ConditionTrue, v1alpha1.ReasonCompiled
+	c.Message = fmt.Sprintf("policy document %s, version %d: %d rules", doc.ID, doc.Policy.Version, len(doc.Policy.Rules))
+	if agents := r.agentsStatus(doc.Origins); agents != "" {
+		c.Message += "; signature agents: " + agents
 	}
 	c.Message = clipMessage(c.Message)
 	return c
 }
 
-// agentsStatus says, for each origin a project's policy names, how many keys the gate holds
-// and whether the last directory fetch failed.
-func (r *Reconciler) agentsStatus(id string) string {
+// agentsStatus says, for each origin a policy's rules name, how many keys the controller
+// holds and whether the last directory fetch failed.
+func (r *Reconciler) agentsStatus(origins []string) string {
+	if len(origins) > 0 && r.Directories == nil {
+		return "not fetched: this controller fetches no key directories"
+	}
 	var parts []string
-	for _, o := range r.Poller.ProjectOrigins(id) {
-		st, _ := r.Poller.Directory(o)
+	for _, o := range origins {
+		st, _ := r.Directories.Directory(o)
 		n := 0
 		if st.Directory != nil {
 			n = len(st.Directory.Keys)
@@ -202,12 +182,12 @@ func clipMessage(s string) string {
 
 // reconcilePolicy decides one policy's Accepted condition and writes or removes its
 // EnvoyExtensionPolicy accordingly.
-func (r *Reconciler) reconcilePolicy(ctx context.Context, pp *v1alpha1.PaymentPolicy, all []v1alpha1.PaymentPolicy) (metav1.Condition, error) {
+func (r *Reconciler) reconcilePolicy(ctx context.Context, pp *v1alpha1.PaymentPolicy) (metav1.Condition, error) {
 	accepted := func(status metav1.ConditionStatus, reason gatewayv1.PolicyConditionReason, msg string) metav1.Condition {
 		return metav1.Condition{Type: string(gatewayv1.PolicyConditionAccepted), Status: status, Reason: string(reason), Message: msg}
 	}
 
-	invalid := r.validate(pp, all)
+	invalid := r.validate(pp)
 
 	route := &metav1.PartialObjectMetadata{}
 	route.SetGroupVersionKind(httpRouteGVK)
@@ -271,26 +251,23 @@ func (r *Reconciler) removeEEP(ctx context.Context, pp *v1alpha1.PaymentPolicy) 
 	return client.IgnoreNotFound(r.Delete(ctx, eep))
 }
 
-// validate checks one policy as project does: its own spec, and for a platform policy, that
-// the controller can read platforms and no other policy names its project differently.
-func (r *Reconciler) validate(pp *v1alpha1.PaymentPolicy, all []v1alpha1.PaymentPolicy) error {
-	if pp.Spec.Platform == nil {
+// validate checks one policy as project does: a simple policy's price-table entry, or that
+// a rules policy compiles.
+func (r *Reconciler) validate(pp *v1alpha1.PaymentPolicy) error {
+	if len(pp.Spec.Rules) == 0 {
 		return validate(pp, r.Networks)
 	}
-	if r.Poller == nil {
-		return errors.New("spec.platform: this controller was started without Radius Platform support")
-	}
-	if why := platformConflict(pp, all); why != "" {
-		return errors.New("spec.platform: " + why)
+	if _, err := Compile(pp, r.Networks); err != nil {
+		return fmt.Errorf("spec.rules: %w", err)
 	}
 	return nil
 }
 
 // setConditions writes the policy's status: one ancestor, the HTTPRoute, with the Accepted
-// condition and, for a platform policy, the Synced condition (removed when synced is nil).
+// condition and, for a rules policy, the Compiled condition (removed when compiled is nil).
 // The existing conditions are kept so lastTransitionTime only moves when the status does;
 // nothing is written when nothing changed.
-func (r *Reconciler) setConditions(ctx context.Context, pp *v1alpha1.PaymentPolicy, cond metav1.Condition, synced *metav1.Condition) error {
+func (r *Reconciler) setConditions(ctx context.Context, pp *v1alpha1.PaymentPolicy, cond metav1.Condition, compiled *metav1.Condition) error {
 	cond.ObservedGeneration = pp.Generation
 	want := gatewayv1.PolicyAncestorStatus{
 		AncestorRef: gatewayv1.ParentReference{
@@ -307,11 +284,11 @@ func (r *Reconciler) setConditions(ctx context.Context, pp *v1alpha1.PaymentPoli
 		want.Conditions = slices.Clone(pp.Status.Ancestors[0].Conditions)
 	}
 	changed := meta.SetStatusCondition(&want.Conditions, cond)
-	if synced != nil {
-		synced.ObservedGeneration = pp.Generation
-		changed = meta.SetStatusCondition(&want.Conditions, *synced) || changed
+	if compiled != nil {
+		compiled.ObservedGeneration = pp.Generation
+		changed = meta.SetStatusCondition(&want.Conditions, *compiled) || changed
 	} else {
-		changed = meta.RemoveStatusCondition(&want.Conditions, v1alpha1.ConditionSynced) || changed
+		changed = meta.RemoveStatusCondition(&want.Conditions, v1alpha1.ConditionCompiled) || changed
 	}
 	if !changed && have {
 		return nil
@@ -331,8 +308,10 @@ func (r *Reconciler) project(ctx context.Context) error {
 	routes := map[string]pricing.Route{}
 	blocked := map[string]string{}
 	namespaces := map[string]bool{}
-	projects := map[string]bool{} // platform projects named by a policy on an existing route
-	platformRoutes := map[string]pricing.PlatformRoute{}
+	rulesRoutes := map[string]pricing.RulesRoute{} // routes a rules policy decides
+	docs := map[string]string{}                    // their policy documents, by ConfigMap key
+	origins := map[string][]client.ObjectKey{}     // signature-agent origin → the policies naming it
+	owner := map[string]string{}                   // route key → the policy that has it
 	for i := range list.Items {
 		pp := &list.Items[i]
 		route := &metav1.PartialObjectMetadata{}
@@ -344,29 +323,49 @@ func (r *Reconciler) project(ctx context.Context) error {
 			return err
 		}
 		namespaces[pp.Namespace] = true // the EnvoyExtensionPolicy is there either way
-		if err := r.validate(pp, list.Items); err != nil {
-			blocked[routeKey(pp)] = pp.Name + ": " + err.Error()
+		key := routeKey(pp)
+		if first, taken := owner[key]; taken {
+			// Two policies on one route: neither is enforced, since which one would be is
+			// an accident of order. Blocked wins over both entries in the filter.
+			blocked[key] = fmt.Sprintf("PaymentPolicies %s and %s both target this route", first, pp.Name)
 			continue
 		}
-		if pp.Spec.Platform != nil {
-			id := projectID(pp.Spec.Platform)
-			projects[id] = true
-			platformRoutes[routeKey(pp)] = pricing.PlatformRoute{Project: id, NoPolicy: noPolicy(pp.Spec.Platform)}
+		owner[key] = pp.Name
+		if err := r.validate(pp); err != nil {
+			blocked[key] = pp.Name + ": " + err.Error()
+			continue
+		}
+		if len(pp.Spec.Rules) > 0 {
+			doc, _ := Compile(pp, r.Networks) // validate has called it
+			// noPolicy is what the route answers if the filter holds no document for it (one
+			// it could not read): refused, never served free.
+			rulesRoutes[key] = pricing.RulesRoute{Document: doc.ID, NoPolicy: compiled.Deny}
+			docs[pricing.PolicyKey(doc.ID)] = string(doc.Body)
+			for _, o := range doc.Origins {
+				origins[o] = append(origins[o], client.ObjectKeyFromObject(pp))
+			}
 			continue
 		}
 		rt, _ := routeOf(pp) // validate has called it
-		routes[routeKey(pp)] = rt
+		routes[key] = rt
+	}
+	for key := range blocked {
+		delete(routes, key)
+		delete(rulesRoutes, key)
 	}
 
-	table, err := tableJSON(routes, blocked, platformRoutes, pricing.KeysHTTPRoute, r.Networks)
+	table, err := tableJSON(routes, blocked, rulesRoutes, pricing.KeysHTTPRoute, r.Networks)
 	if err != nil {
 		// Each route passed validate on its own, so this cannot happen; if it does, the
 		// last good table stays in place and the error surfaces in the log.
 		return fmt.Errorf("price table would not load: %w", err)
 	}
-	docs, err := r.policyDocuments(ctx, projects)
+	agents, err := r.agentsDocument(ctx, origins)
 	if err != nil {
 		return err
+	}
+	if agents != "" {
+		docs[pricing.AgentsKey] = agents
 	}
 	cm := desiredConfigMap(r.PricesNamespace, r.PricesName, table, docs)
 	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(cm), client.FieldOwner(fieldManager), client.ForceOwnership); err != nil {
@@ -385,79 +384,43 @@ func (r *Reconciler) project(ctx context.Context) error {
 	return nil
 }
 
-// policyDocuments is the compiled policy of each named project, by ConfigMap key, as the
-// Poller holds it, and the key directories of the origins those policies name, under
-// pricing.AgentsKey. A project or origin the Poller has nothing for yet (just after a
-// restart) keeps what is already in the ConfigMap, which is offered to the Poller as its
-// starting point: dropping it would turn the route to noPolicy, or stop signatures
-// verifying, until the first fetch.
-func (r *Reconciler) policyDocuments(ctx context.Context, projects map[string]bool) (map[string]string, error) {
-	docs := map[string]string{}
-	if len(projects) == 0 || r.Poller == nil {
-		return docs, nil
+// agentsDocument tells Directories which origins the accepted rules policies name, and
+// returns the key directories held for them as the ConfigMap's pricing.AgentsKey value; ""
+// when there are none. An origin nothing is held for yet (just after a restart) is offered
+// the keys already in the ConfigMap: dropping them would stop its signatures verifying
+// until the first fetch.
+func (r *Reconciler) agentsDocument(ctx context.Context, origins map[string][]client.ObjectKey) (string, error) {
+	if r.Directories == nil {
+		return "", nil
 	}
-	var current map[string]any
-	stored := func() (map[string]any, error) {
-		if current != nil {
-			return current, nil
-		}
-		cm := &unstructured.Unstructured{}
-		cm.SetGroupVersionKind(configMapGVK)
-		err := r.Get(ctx, client.ObjectKey{Namespace: r.PricesNamespace, Name: r.PricesName}, cm)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
-		}
-		current, _, _ = unstructured.NestedMap(cm.Object, "data")
-		if current == nil {
-			current = map[string]any{}
-		}
-		return current, nil
-	}
-	for _, id := range slices.Sorted(maps.Keys(projects)) {
-		st, _ := r.Poller.State(id)
-		if st.Version == 0 {
-			data, err := stored()
-			if err != nil {
-				return nil, err
-			}
-			if old, ok := data[pricing.PolicyKey(id)].(string); ok {
-				r.Poller.Seed(id, []byte(old))
-				st, _ = r.Poller.State(id)
-			}
-		}
-		if st.Version > 0 {
-			docs[pricing.PolicyKey(id)] = string(st.Body)
-		}
-	}
-
+	r.Directories.Name(origins)
 	agents := map[string]*webbotauth.Directory{}
 	var seeded map[string]*webbotauth.Directory
-	for _, o := range r.Poller.Origins() {
-		st, _ := r.Poller.Directory(o)
+	for _, o := range slices.Sorted(maps.Keys(origins)) {
+		st, _ := r.Directories.Directory(o)
 		if st.Directory == nil {
 			if seeded == nil {
-				data, err := stored()
-				if err != nil {
-					return nil, err
+				cm := &unstructured.Unstructured{}
+				cm.SetGroupVersionKind(configMapGVK)
+				err := r.Get(ctx, client.ObjectKey{Namespace: r.PricesNamespace, Name: r.PricesName}, cm)
+				if err != nil && !apierrors.IsNotFound(err) {
+					return "", err
 				}
 				seeded = map[string]*webbotauth.Directory{}
-				if old, ok := data[pricing.AgentsKey].(string); ok {
+				if old, ok, _ := unstructured.NestedString(cm.Object, "data", pricing.AgentsKey); ok {
 					_ = json.Unmarshal([]byte(old), &seeded) // unreadable: nothing to seed
 				}
 			}
-			r.Poller.SeedDirectory(o, seeded[o])
-			st, _ = r.Poller.Directory(o)
+			r.Directories.Seed(o, seeded[o])
+			st, _ = r.Directories.Directory(o)
 		}
 		if st.Directory != nil {
 			agents[o] = st.Directory
 		}
 	}
-	if len(agents) > 0 {
-		b, err := json.Marshal(agents)
-		if err != nil {
-			return nil, err
-		}
-		docs[pricing.AgentsKey] = string(b)
+	if len(agents) == 0 {
+		return "", nil
 	}
-	return docs, nil
+	b, err := json.Marshal(agents)
+	return string(b), err
 }

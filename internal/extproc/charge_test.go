@@ -21,7 +21,7 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-// A platform charge rule against a TLS fake facilitator that the compiled options name: the
+// A charge rule against a TLS fake facilitator that the compiled options name: the
 // 402 offers every option, and a payment is taken through the option's own facilitator.
 
 const sellerAddr = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" // three_options.json's pay_to
@@ -53,11 +53,11 @@ func setupCharge(t *testing.T, opts ...func(*Payments)) (*paid, *fakeFacilitator
 	f := newFakeFacilitator()
 	srv := httptest.NewTLSServer(f.handler())
 	t.Cleanup(srv.Close)
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"rules":{"httproute/shop/metered":{"document":"`+rulesDocument+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.LoadPolicies(map[string]string{pricing.PolicyKey(platformProject): chargeDoc(t, srv.URL)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.LoadPolicies(map[string]string{pricing.PolicyKey(rulesDocument): chargeDoc(t, srv.URL)}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	store := pricing.NewStore()
 	store.Set(p)
 	pd := setupWith(t, 5000, 0, store, func(pay *Payments, node *chain.RPC) {
@@ -78,7 +78,7 @@ func (p *paid) chargeRequest(hdr string) (extprocv3.ExternalProcessor_ProcessCli
 	if hdr != "" {
 		kv = append(kv, "payment-signature", hdr)
 	}
-	req := requestHeaders(platformRoute, kv...)
+	req := requestHeaders(rulesRoute, kv...)
 	req.Attributes[attributesKey].Fields[sourceAddressAttr] = structpb.NewStringValue("203.0.113.5:4711")
 	stream := open(p.t, p.conn)
 	return stream, roundTrip(p.t, stream, req)

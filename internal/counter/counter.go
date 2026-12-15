@@ -1,4 +1,4 @@
-// Package counter keeps the Platform policy's rate-limit and free-quota counts in Redis, so
+// Package counter keeps a policy rule's rate-limit and free-quota counts in Redis, so
 // every filter replica adds to and reads one shared count.
 //
 // policy.Select names the counters a request goes into; Add increments them all in one Lua

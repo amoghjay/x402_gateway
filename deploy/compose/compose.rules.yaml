@@ -1,0 +1,72 @@
+# Policy rules instead of the fixed price table:
+#
+#   docker compose -f compose.yaml -f compose.rules.yaml up --build
+#
+# `x402-controller compile` runs once: it compiles the PaymentPolicy below (the same
+# manifest a cluster would be given) into a policy document in a volume, and the filter
+# reads that volume instead of compose.yaml's prices. The policy decides the Envoy route
+# "rules" (/anything/rules/...); its rules match paths inside it. Nothing outside this
+# stack is called. After changing the rules, run `docker compose ... up -d` again.
+services:
+  compile:
+    build: { context: ../.., args: { BINARY: x402-controller } }
+    image: x402-controller:local
+    command: [compile, -f=/etc/x402/policy.yaml, -out=/home/nonroot, -route=rules]
+    configs:
+      - source: rules
+        target: /etc/x402/policy.yaml
+    # Mounted on the image's own nonroot home, so the volume starts out writable by the
+    # nonroot user both images run as.
+    volumes: ["table:/home/nonroot"]
+
+  filter:
+    command:
+      - -prices-dir=/etc/x402/table
+      - -redis=redis:6379
+      - -networks=base-sepolia
+    volumes: ["table:/etc/x402/table:ro"]
+    depends_on:
+      redis: { condition: service_started }
+      compile: { condition: service_completed_successfully }
+
+# The first rule that matches a request decides it. Prices are atomic units: "1000" is
+# 0.001 test USDC on Base Sepolia, paid to PAY_TO and settled before the response is
+# released.
+configs:
+  rules:
+    content: |
+      apiVersion: x402.dev/v1alpha1
+      kind: PaymentPolicy
+      metadata:
+        name: rules
+      spec:
+        targetRef: { name: rules }
+        network: base-sepolia
+        payTo: "${PAY_TO:?set PAY_TO in .env to the wallet that receives payments}"
+        unmatched: Deny
+        rules:
+          - name: free
+            match: { path: /anything/rules/free, methods: [GET] }
+            action: Allow
+          - name: blocked
+            match: { path: /anything/rules/blocked }
+            action: Deny
+            deny: { status: 403, code: not_for_sale }
+          - name: limited
+            match: { path: /anything/rules/limited }
+            rateLimit: { key: Global, quota: 5, window: 1m }
+            action: Allow
+          - name: metered
+            match: { path: /anything/rules/metered }
+            freeQuota: { key: IP, quota: 3, window: 1m }
+            action: Charge
+            price: "1000"
+            description: Metered item
+          - name: paid
+            match: { path: "/anything/rules/paid/:id" }
+            action: Charge
+            price: "1000"
+            description: One paid item
+
+volumes:
+  table: {}
