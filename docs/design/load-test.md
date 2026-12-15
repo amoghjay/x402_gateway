@@ -169,9 +169,10 @@ landed late, and the seller has a record to refund 0.000001 SBC from.
 ## Findings to act on
 
 1. **Facilitator throughput.** 5 paid requests/s held at under 1.1 s p99; about 6.5/s
-   is the ceiling while the facilitator's RPC access is keyless. Rerun this Job once the
-   facilitator has a keyed RPC (or against its replacement) to find its own limit, with
-   paid steps above 10/s.
+   was the ceiling while that facilitator's RPC access was keyless. Its own limit was
+   never measured, and that facilitator is being retired, so no second run against it
+   is planned. The paid ramp is to be rerun on Base Sepolia against a public
+   facilitator; the unpaid and plain ramps do not depend on the chain.
 2. **The gate echoes the facilitator's raw error text to the buyer.** The 15 refused
    settles returned the facilitator's message in the 402, including the RPC URL and the
    facilitator's own wallet addresses. The 402 should carry a bounded code (the metric
