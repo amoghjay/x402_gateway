@@ -28,7 +28,7 @@ services:
     command:
       - -prices-dir=/etc/x402/table
       - -redis=redis:6379
-      - -networks=testnet,base-sepolia # the networks the project's payment options use
+      - -networks=base-sepolia # the networks the project's payment options use
     volumes: ["table:/etc/x402/table:ro"]
     depends_on: [redis, sync]
 
