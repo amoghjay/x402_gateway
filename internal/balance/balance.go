@@ -1,4 +1,4 @@
-// Package balance is the payer's SBC balance as the request path sees it: a Redis
+// Package balance is the payer's token balance as the request path sees it: a Redis
 // cache in front of one balanceOf read, shared by every filter replica.
 //
 // The policy, decided from the GKE baseline (a warm read fits the deadline 99.26% of

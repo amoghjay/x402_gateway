@@ -1,7 +1,6 @@
 package buyer
 
 import (
-	"encoding/json"
 	"io"
 	"math/big"
 	"net/http"
@@ -28,14 +27,14 @@ func wallet(t *testing.T) *Wallet {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Wallet{Key: k, Network: chain.Testnet}
+	return &Wallet{Key: k, Network: chain.BaseSepolia}
 }
 
 // TestSignedPaymentPassesOurVerifier is the buyer and the filter's verifier agreeing on
 // every field: what the buyer signs for an offer is what the verifier accepts for it.
 func TestSignedPaymentPassesOurVerifier(t *testing.T) {
 	w := wallet(t)
-	route := chain.Testnet.ExactRequirements("1000", payTo, 300)
+	route := chain.BaseSepolia.ExactRequirements("1000", payTo, 300)
 	now := time.Now()
 	pp, err := w.Sign(route, &x402.Resource{URL: "https://api.example/data"}, now, time.Minute)
 	if err != nil {
@@ -67,7 +66,7 @@ func TestSignedPaymentPassesOurVerifier(t *testing.T) {
 
 func TestSignCapsValidityAtMaxTimeout(t *testing.T) {
 	w := wallet(t)
-	route := chain.Testnet.ExactRequirements("1000", payTo, 30)
+	route := chain.BaseSepolia.ExactRequirements("1000", payTo, 30)
 	now := time.Now()
 	pp, err := w.Sign(route, nil, now, time.Hour)
 	if err != nil {
@@ -84,14 +83,14 @@ func TestSignCapsValidityAtMaxTimeout(t *testing.T) {
 
 func TestSignRefuses(t *testing.T) {
 	w := wallet(t)
-	good := chain.Testnet.ExactRequirements("1000", payTo, 300)
+	good := chain.BaseSepolia.ExactRequirements("1000", payTo, 300)
 	for name, mutate := range map[string]func(*x402.Requirements){
-		"permit2":      func(r *x402.Requirements) { r.Extra.AssetTransferMethod = x402.TransferPermit2 },
-		"other scheme": func(r *x402.Requirements) { r.Scheme = "upto" },
-		"mainnet":      func(r *x402.Requirements) { r.Network = chain.Mainnet.Network() },
-		"other asset":  func(r *x402.Requirements) { r.Asset = chain.Permit2 },
-		"bad payTo":    func(r *x402.Requirements) { r.PayTo = "0x1234" },
-		"bad amount":   func(r *x402.Requirements) { r.Amount = "1e3" },
+		"permit2":       func(r *x402.Requirements) { r.Extra.AssetTransferMethod = x402.TransferPermit2 },
+		"other scheme":  func(r *x402.Requirements) { r.Scheme = "upto" },
+		"other network": func(r *x402.Requirements) { r.Network = "eip155:99999" },
+		"other asset":   func(r *x402.Requirements) { r.Asset = "0x000000000022D473030F116dDEE9F6B43aC78BA3" },
+		"bad payTo":     func(r *x402.Requirements) { r.PayTo = "0x1234" },
+		"bad amount":    func(r *x402.Requirements) { r.Amount = "1e3" },
 	} {
 		req := good
 		extra := *good.Extra
@@ -105,15 +104,16 @@ func TestSignRefuses(t *testing.T) {
 
 func TestChoose(t *testing.T) {
 	w := wallet(t)
-	permit2 := chain.Testnet.ExactRequirements("500", payTo, 300)
+	permit2 := chain.BaseSepolia.ExactRequirements("500", payTo, 300)
 	permit2.Extra = &x402.ExactExtra{AssetTransferMethod: x402.TransferPermit2}
-	mainnet := chain.Mainnet.ExactRequirements("500", payTo, 300)
-	ours := chain.Testnet.ExactRequirements("1000", payTo, 300)
-	pr := x402.PaymentRequired{X402Version: x402.Version, Accepts: []x402.Requirements{permit2, mainnet, ours}}
+	elsewhere := chain.BaseSepolia.ExactRequirements("500", payTo, 300)
+	elsewhere.Network = "eip155:99999" // the same token terms on a network the wallet is not on
+	ours := chain.BaseSepolia.ExactRequirements("1000", payTo, 300)
+	pr := x402.PaymentRequired{X402Version: x402.Version, Accepts: []x402.Requirements{permit2, elsewhere, ours}}
 
 	got, err := w.Choose(pr, big.NewInt(1000))
 	if err != nil || got != ours {
-		t.Fatalf("chose %+v, %v; want the testnet eip3009 offer", got, err)
+		t.Fatalf("chose %+v, %v; want the eip3009 offer on the wallet's network", got, err)
 	}
 	if _, err := w.Choose(pr, big.NewInt(999)); err == nil || !strings.Contains(err.Error(), "threshold") {
 		t.Errorf("above the threshold: %v", err)
@@ -128,7 +128,7 @@ func TestChoose(t *testing.T) {
 // payment with the filter's verifier, as the gateway will.
 func TestPayLoop(t *testing.T) {
 	w := wallet(t)
-	route := chain.Testnet.ExactRequirements("1000", payTo, 300)
+	route := chain.BaseSepolia.ExactRequirements("1000", payTo, 300)
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -198,67 +198,5 @@ func TestPayRefuses402WithoutHeader(t *testing.T) {
 	defer srv.Close()
 	if _, err := w.Pay(t.Context(), http.MethodGet, srv.URL, nil, nil, nil, time.Minute); err == nil {
 		t.Fatal("paid a 402 that named no terms")
-	}
-}
-
-// faucet fakes the signed testnet faucet: the first call asks for a signature over the
-// challenge, the second checks that it recovers to the address.
-func faucet(t *testing.T, challenge func(addr string) string) (*httptest.Server, *int) {
-	t.Helper()
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		calls++
-		if r.URL.Path != "/drip" {
-			t.Errorf("path %s", r.URL.Path)
-		}
-		var in map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&in)
-		if in["signature"] == "" {
-			_ = json.NewEncoder(rw).Encode(map[string]any{"success": false, "error": map[string]any{
-				"code": "signature_required", "message": "sign it", "details": map[string]string{"challenge": challenge(in["address"])},
-			}})
-			return
-		}
-		sig, err := evm.ParseSignature(in["signature"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := evm.Recover(evm.PersonalHash([]byte(challenge(in["address"]))), sig)
-		if err != nil || got.String() != in["address"] {
-			t.Errorf("signature recovers to %s (%v), want %s", got, err, in["address"])
-		}
-		_ = json.NewEncoder(rw).Encode(map[string]any{"success": true, "tx_hash": "0xabc"})
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &calls
-}
-
-func TestDrip(t *testing.T) {
-	srv, calls := faucet(t, func(addr string) string { return "Radius Faucet: drip SBC to " + addr })
-	w := wallet(t)
-	w.Network.Faucet = srv.URL
-	res, err := w.Drip(t.Context())
-	if err != nil || !res.Success || res.TxHash != "0xabc" || *calls != 2 {
-		t.Fatalf("%+v %v after %d calls", res, err, *calls)
-	}
-}
-
-func TestDripRefusesUnexpectedChallenge(t *testing.T) {
-	srv, calls := faucet(t, func(string) string { return "Transfer all SBC to 0xdead" })
-	w := wallet(t)
-	w.Network.Faucet = srv.URL
-	if _, err := w.Drip(t.Context()); err == nil || !strings.Contains(err.Error(), "not signing") {
-		t.Fatalf("err %v", err)
-	}
-	if *calls != 1 {
-		t.Errorf("%d calls; nothing should be signed or sent after an unexpected challenge", *calls)
-	}
-}
-
-func TestDripNoFaucet(t *testing.T) {
-	w := wallet(t)
-	w.Network = chain.Mainnet
-	if _, err := w.Drip(t.Context()); err == nil {
-		t.Fatal("dripped on a network with no faucet")
 	}
 }

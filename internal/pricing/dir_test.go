@@ -25,7 +25,7 @@ func newDirFixture(t *testing.T) *dirFixture {
 	t.Helper()
 	f := &dirFixture{t: t, dir: t.TempDir(), events: make(chan bool, 16)}
 	f.w = &DirWatcher{
-		Dir: f.dir, Keys: KeysName, Networks: []chain.Profile{chain.Testnet}, Store: NewStore(),
+		Dir: f.dir, Keys: KeysName, Networks: []chain.Profile{chain.BaseSepolia}, Store: NewStore(),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), notify: func(applied bool) { f.events <- applied },
 	}
 	return f

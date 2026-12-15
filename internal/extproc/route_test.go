@@ -19,7 +19,7 @@ import (
 func keyedTable(t *testing.T, key string, keys pricing.KeyStyle) *pricing.Store {
 	t.Helper()
 	b := strings.Replace(exampleTable(t), "httproute/demo/httpbin", key, 1)
-	p, err := pricing.ParseKeys([]byte(b), keys, chain.Testnet)
+	p, err := pricing.ParseKeys([]byte(b), keys, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

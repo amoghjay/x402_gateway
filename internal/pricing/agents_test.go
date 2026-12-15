@@ -35,7 +35,7 @@ func agentsTable(t *testing.T, agents string, prev *Prices, origins ...string) *
 		out, _ := json.Marshal(m)
 		doc = string(out)
 	}
-	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/r":{"project":"`+agentsProject+`","noPolicy":"deny"}}}`), chain.Testnet)
+	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/r":{"project":"`+agentsProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

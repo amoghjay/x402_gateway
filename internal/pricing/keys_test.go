@@ -11,18 +11,18 @@ import (
 func TestKeyStyles(t *testing.T) {
 	named := strings.Replace(string(example(t)), "httproute/demo/httpbin", "weather", 1)
 
-	p, err := ParseKeys([]byte(named), KeysName, chain.Testnet)
+	p, err := ParseKeys([]byte(named), KeysName, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := p.Lookup("weather"); !ok {
 		t.Error("a route-name key was not loaded")
 	}
-	if p, err := ParseKeys([]byte(named), KeysHTTPRoute, chain.Testnet); err == nil || p.Len() != 0 {
+	if p, err := ParseKeys([]byte(named), KeysHTTPRoute, chain.BaseSepolia); err == nil || p.Len() != 0 {
 		t.Errorf("an HTTPRoute-keyed table took a plain name: %v", err)
 	}
 	bad := strings.Replace(string(example(t)), "httproute/demo/httpbin", "has space", 1)
-	if p, err := ParseKeys([]byte(bad), KeysName, chain.Testnet); err == nil || p.Len() != 0 {
+	if p, err := ParseKeys([]byte(bad), KeysName, chain.BaseSepolia); err == nil || p.Len() != 0 {
 		t.Errorf("a name with a space was loaded: %v", err)
 	}
 
@@ -66,7 +66,7 @@ func TestKeyStyles(t *testing.T) {
 		"[2001:db8::1]": false, "2001:DB8::1": false, "2001:db8:0::1": false, "a/b": false,
 	} {
 		hosted := strings.Replace(string(example(t)), "httproute/demo/httpbin", key, 1)
-		p, err := ParseKeys([]byte(hosted), KeysHost, chain.Testnet)
+		p, err := ParseKeys([]byte(hosted), KeysHost, chain.BaseSepolia)
 		if _, loaded := p.Lookup(key); loaded != ok {
 			t.Errorf("host key %q: loaded %v, want %v (%v)", key, loaded, ok, err)
 		}

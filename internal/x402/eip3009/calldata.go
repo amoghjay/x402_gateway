@@ -8,7 +8,7 @@ import (
 
 // Calldata for the two EIP-3009 entry points a submitter uses: settling an
 // authorization and (for tests and the cancel drill) revoking one. Both take the
-// (v, r, s) form; SBC exposes the `bytes` overload too, but this one needs no length
+// (v, r, s) form; some tokens expose the `bytes` overload too, but this one needs no length
 // prefix.
 
 var (

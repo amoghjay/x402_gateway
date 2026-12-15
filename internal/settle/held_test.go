@@ -14,7 +14,7 @@ func (f *fixture) hold(id string, heldAt time.Time, validBefore time.Time, netwo
 	f.t.Helper()
 	h := reserve.Held{
 		PaymentID: id, Payer: f.w.Address().String(), Nonce: id, Network: network,
-		Token: chain.Testnet.TokenAddress().String(), Route: "httproute/demo/httpbin", Amount: "1000",
+		Token: chain.BaseSepolia.TokenAddress().String(), Route: "httproute/demo/httpbin", Amount: "1000",
 		ValidBefore: validBefore.Unix(), HeldAt: heldAt,
 	}
 	if err := f.store.Hold(f.ctx, h); err != nil {
@@ -55,7 +55,7 @@ const (
 func TestResolveHeldChargedGoesOnTheOutcomesStream(t *testing.T) {
 	f := setup(t)
 	f.chain.used.Store(true)
-	f.hold(idA, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), chain.Testnet.Network())
+	f.hold(idA, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), chain.BaseSepolia.Network())
 	f.s.resolveHeld(f.ctx)
 	if n := f.outcomes(); n != 1 {
 		t.Fatalf("outcomes = %d, want 1", n)
@@ -79,8 +79,8 @@ func TestResolveHeldChargedGoesOnTheOutcomesStream(t *testing.T) {
 // Unused on chain: dropped once the authorization is dead, kept while it could still land.
 func TestResolveHeldUnused(t *testing.T) {
 	f := setup(t)
-	f.hold(idA, time.Now().Add(-10*time.Minute), time.Now().Add(-5*time.Minute), chain.Testnet.Network()) // expired
-	f.hold(idB, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), chain.Testnet.Network())     // still valid
+	f.hold(idA, time.Now().Add(-10*time.Minute), time.Now().Add(-5*time.Minute), chain.BaseSepolia.Network()) // expired
+	f.hold(idB, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), chain.BaseSepolia.Network())     // still valid
 	f.s.resolveHeld(f.ctx)
 	if ids := f.heldIDs(); len(ids) != 1 || ids[0] != idB {
 		t.Errorf("records left = %v, want only the still-valid one", ids)
@@ -95,8 +95,8 @@ func TestResolveHeldUnused(t *testing.T) {
 func TestResolveHeldLeavesWhatItShouldNotJudge(t *testing.T) {
 	f := setup(t)
 	f.chain.used.Store(true)
-	f.hold(idA, time.Now(), time.Now().Add(4*time.Minute), chain.Testnet.Network())
-	f.hold(idB, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), chain.BaseSepolia.Network())
+	f.hold(idA, time.Now(), time.Now().Add(4*time.Minute), chain.BaseSepolia.Network())
+	f.hold(idB, time.Now().Add(-time.Minute), time.Now().Add(4*time.Minute), "eip155:99999")
 	f.s.resolveHeld(f.ctx)
 	if ids := f.heldIDs(); len(ids) != 2 {
 		t.Errorf("records left = %v, want both", ids)

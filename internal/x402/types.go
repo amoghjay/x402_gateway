@@ -3,12 +3,12 @@
 // It speaks V2 only. The shapes follow the specification (specs/x402-specification-v2.md
 // and transports-v2/http.md in coinbase/x402) and the `exact` EVM scheme. Type names
 // follow the spec's object names (PaymentRequired, PaymentPayload, SettleResponse);
-// where Anteroom (radiustechsystems/anteroom, internal/payment) uses the same name for
+// where Anteroom, another Go x402 implementation (its internal/payment), uses the same name for
 // the same object, such as Requirements and Resource, we keep it so the two read as one
 // family.
 //
 // Nothing here talks to the network or checks a signature. Verification lives in
-// internal/x402/verify, Radius chain facts in internal/radius.
+// internal/x402/verify, chain facts in internal/chain.
 package x402
 
 import (
@@ -41,7 +41,7 @@ const (
 // by the client in PaymentPayload.Accepted.
 type Requirements struct {
 	Scheme            string      `json:"scheme"`
-	Network           string      `json:"network"` // CAIP-2, e.g. "eip155:72344"
+	Network           string      `json:"network"` // CAIP-2, e.g. "eip155:84532"
 	Amount            string      `json:"amount"`  // atomic units, decimal string
 	Asset             string      `json:"asset"`   // token contract address
 	PayTo             string      `json:"payTo"`
@@ -69,8 +69,8 @@ func (r Requirements) MarshalJSON() ([]byte, error) {
 }
 
 // ExactExtra is the `extra` object of the `exact` EVM scheme: the token's EIP-712 domain
-// (required for EIP-3009 signing) and the transfer method. Both Radius facilitators
-// advertise exactly these three fields.
+// (required for EIP-3009 signing) and the transfer method. The facilitators we ran
+// against advertise exactly these three fields.
 type ExactExtra struct {
 	AssetTransferMethod string `json:"assetTransferMethod,omitempty"`
 	Name                string `json:"name,omitempty"`
@@ -179,8 +179,8 @@ type SettleResponse struct {
 }
 
 // UnmarshalJSON accepts the transaction hash under the aliases other facilitators use
-// (txHash, transactionHash, hash) as well as the spec's transaction. The Radius
-// facilitators use the spec's name; the aliases cost nothing and the settler must not
+// (txHash, transactionHash, hash) as well as the spec's transaction. The facilitators
+// we ran against use the spec's name; the aliases cost nothing and the settler must not
 // lose a hash to a field name.
 func (s *SettleResponse) UnmarshalJSON(b []byte) error {
 	type plain SettleResponse
@@ -220,7 +220,7 @@ type Supported struct {
 	Signers    map[string][]string `json:"signers"`
 }
 
-// Kind is one (scheme, network) a facilitator settles. Radius facilitators also name the
+// Kind is one (scheme, network) a facilitator settles. Some facilitators also name the
 // asset and the transfer method in each kind.
 type Kind struct {
 	X402Version int         `json:"x402Version"`

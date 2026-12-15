@@ -6,7 +6,7 @@
 #   tools/drills/sync.sh replay  NETWORK URL   # settle outside the gate, then send it through
 #   tools/drills/sync.sh sample  NETWORK URL N # N paid requests, one after another
 #
-# NETWORK is testnet or base-sepolia; the buyer key is ~/.x402/buyer-<network>.key and
+# NETWORK is base-sepolia; the buyer key is ~/.x402/buyer-<network>.key and
 # must hold enough of the network's token (every drill spends at most one price, sample
 # spends N). Needs bin/x402-buyer (make build), curl and python3.
 set -euo pipefail
@@ -20,7 +20,6 @@ balance() { "$BUYER" balance -network "$net" 2>&1 | tail -1 | awk '{print $1, $2
 sign() { "$BUYER" sign -network "$net" "$url" 2>/dev/null | tail -1; }
 facilitator() {
   case "$net" in
-    testnet) echo https://facilitator.testnet.radiustech.xyz ;;
     base-sepolia) echo https://x402.org/facilitator ;;
     *) echo "no facilitator known for $net" >&2; exit 2 ;;
   esac

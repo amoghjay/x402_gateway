@@ -47,7 +47,7 @@ func agentStore(t *testing.T) *pricing.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

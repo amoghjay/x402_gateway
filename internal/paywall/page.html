@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>402 Payment Required · {{.Host}}</title>
 <style>
-  /* A payment sheet: one panel that fits on a screen. Price, where to pay, the command.
+  /* A payment sheet: one panel that fits on a screen. Price, where to pay, how.
      Everything else is one click away. The terminal is the only dark surface. */
   :root {
     color-scheme: light dark;
@@ -62,9 +62,9 @@
   .plain pre { margin: 0; padding: .75rem 4.5rem .75rem .75rem; font: .75rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 
   .foot { max-width: 30rem; margin: .75rem auto 0; font-size: .75rem; color: var(--soft); text-align: center; }
-  {{range $i, $c := .Choices}}body:has(#opt{{$i}}:checked) #panel{{$i}} { display: block; }
+  {{range $i, $o := .Options}}body:has(#opt{{$i}}:checked) #panel{{$i}} { display: block; }
   {{end}}
-  @supports not selector(:has(*)) { #panel{{.Default}} { display: block; } }
+  @supports not selector(:has(*)) { #panel0 { display: block; } }
 </style>
 </head>
 <body>
@@ -79,26 +79,13 @@
   {{if .Description}}<p class="what">{{.Description}}</p>{{end}}
   {{if .Message}}<p class="what">{{.Message}}</p>{{end}}
 
-  {{if gt (len .Choices) 1}}<div class="seg" role="radiogroup" aria-label="Pay on">
-    {{range $i, $c := .Choices}}<label for="opt{{$i}}"><input type="radio" name="opt" id="opt{{$i}}"{{if eq $i $.Default}} checked{{end}}>{{if $c.Any}}Any{{else}}{{$c.Option.Chain}} {{$c.Option.Token}}{{end}}</label>
+  {{if gt (len .Options) 1}}<div class="seg" role="radiogroup" aria-label="Pay on">
+    {{range $i, $o := .Options}}<label for="opt{{$i}}"><input type="radio" name="opt" id="opt{{$i}}"{{if eq $i 0}} checked{{end}}>{{$o.Chain}} {{$o.Token}}</label>
     {{end}}
   </div>{{else}}<input type="radio" name="opt" id="opt0" checked hidden>{{end}}
 
-  {{range $i, $c := .Choices}}<section class="panel" id="panel{{$i}}">
-    {{if $c.Commands}}
-    {{range $c.Commands}}<div class="term cmd"><pre>{{.}}</pre><button type="button" class="copy">Copy</button></div>
-    {{end}}
-    <p class="note">{{if $c.Any}}Pays on {{$c.Chains}}, whichever your wallet has funds on.{{else}}Pays {{$c.Option.Amount}} in {{$c.Option.Token}} on {{$c.Option.Chain}} to <code title="{{$c.Option.PayTo}}">{{$c.Option.ShortPayTo}}</code>.{{end}} Never more than the price; settled before you get the response.</p>
-    <details>
-      <summary>First time? Set up radius-cli</summary>
-      <ol>
-        {{range $c.Setup}}<li><div class="term cmd"><pre>{{.Run}}</pre><button type="button" class="copy">Copy</button></div>{{if .Note}}<p class="note">{{.Note}}</p>{{end}}</li>
-        {{end}}
-      </ol>
-    </details>
-    {{else}}
-    <p class="note">radius-cli does not pay this option yet. Use an x402 client that supports {{$c.Option.MethodName}}, such as <code>@x402/fetch</code>: it signs the option in this response's <code>PAYMENT-REQUIRED</code> header and retries.{{if not $c.Option.KnownToken}} Token <code>{{$c.Option.AssetAddress}}</code>.{{end}}</p>
-    {{end}}
+  {{range $i, $o := .Options}}<section class="panel" id="panel{{$i}}">
+    <p class="note">Pays {{$o.Amount}} in {{$o.Token}} on {{$o.Chain}} to <code title="{{$o.PayTo}}">{{$o.ShortPayTo}}</code>. Use an x402 client that supports {{$o.MethodName}}, such as <code>@x402/fetch</code>: it signs the option in this response's <code>PAYMENT-REQUIRED</code> header and retries.{{if not $o.KnownToken}} Token <code>{{$o.AssetAddress}}</code>.{{end}}</p>
   </section>
   {{end}}
 

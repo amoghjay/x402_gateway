@@ -52,19 +52,18 @@ type PaymentPolicySpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="targetRef is immutable"
 	TargetRef TargetRef `json:"targetRef"`
 
-	// The network to charge on: testnet is Radius testnet (priced in SBC), base-sepolia is
-	// Base's testnet (priced in test USDC). The controller resolves the chain ID, the
-	// token contract and the facilitator from this name, so a policy never carries
-	// addresses that could be mistyped. Testnets only until the Phase 6 soak gate passes,
-	// and only the networks the filter was started with (-networks).
-	// +kubebuilder:validation:Enum=testnet;base-sepolia
+	// The network to charge on: base-sepolia is Base's testnet, priced in Circle's test
+	// USDC. The controller resolves the chain ID, the token contract and the facilitator
+	// from this name, so a policy never carries addresses that could be mistyped. Only the
+	// networks the filter was started with (-networks).
+	// +kubebuilder:validation:Enum=base-sepolia
 	// +optional
 	Network string `json:"network,omitempty"`
 
-	// Price per request in atomic units of the network's token (6 decimals on both
-	// networks): "1000" is 0.001 SBC or 0.001 USDC. A
-	// decimal string, so "0.001" is refused as a unit mistake, not read as a small price.
-	// At most 15 digits: the filter's Redis arithmetic is exact below 2^53.
+	// Price per request in atomic units of the network's token (USDC has 6 decimals):
+	// "1000" is 0.001 USDC. A decimal string, so "0.001" is refused as a unit mistake, not
+	// read as a small price. At most 15 digits: the filter's Redis arithmetic is exact
+	// below 2^53.
 	// +kubebuilder:validation:Pattern=`^[0-9]+$`
 	// +kubebuilder:validation:MaxLength=15
 	// +optional
@@ -90,8 +89,7 @@ type PaymentPolicySpec struct {
 	AssetTransferMethod string `json:"assetTransferMethod,omitempty"`
 
 	// How long a signed payment stays valid, in seconds. Buyers sign validBefore = now +
-	// this; it also bounds how long the filter remembers a nonce. 30 to 600 (radius-sdk
-	// clamps at 600).
+	// this; it also bounds how long the filter remembers a nonce. 30 to 600.
 	// +kubebuilder:validation:Minimum=30
 	// +kubebuilder:validation:Maximum=600
 	// +kubebuilder:default=300
@@ -109,7 +107,7 @@ type PaymentPolicySpec struct {
 	// When the payment is settled, relative to releasing the response. Sync (the
 	// default) settles while Envoy holds the response and releases it only if the
 	// settlement succeeded: nothing is served unpaid, and each paid request waits for the
-	// facilitator (about 0.55 s at the median on Radius testnet and Base Sepolia). Async
+	// facilitator (about 0.55 s at the median on Base Sepolia, 2026-11-19). Async
 	// releases first and settles about a second later: fastest, but not money-safe, as
 	// the seller carries what a payer cancels or spends in that gap.
 	// +kubebuilder:validation:Enum=Async;Sync

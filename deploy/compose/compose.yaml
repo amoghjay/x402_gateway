@@ -28,7 +28,7 @@ services:
     command:
       - -prices-dir=/etc/x402/prices # standalone: keys are route names, unlisted routes refused
       - -redis=redis:6379
-      - -networks=testnet
+      - -networks=base-sepolia
     configs:
       - source: prices
         target: /etc/x402/prices/prices.json
@@ -38,7 +38,7 @@ services:
   settler:
     build: { context: ../.., args: { BINARY: x402-settler } }
     image: x402-settler:local
-    command: [-redis=redis:6379, -networks=testnet]
+    command: [-redis=redis:6379, -networks=base-sepolia]
     depends_on: [redis]
 
   redis:
@@ -52,7 +52,7 @@ services:
     image: mccutchen/go-httpbin:2.26.0
 
 # The price table. Keys are Envoy route names (envoy.yaml); this prices the route
-# "paid" at 0.001 SBC on Radius testnet, paid to PAY_TO, settled before the response is
+# "paid" at 0.001 test USDC on Base Sepolia, paid to PAY_TO, settled before the response is
 # released (Sync). Check a table with: docker compose run --rm filter validate /etc/x402/prices
 configs:
   prices:
@@ -61,9 +61,9 @@ configs:
         "schemaVersion": 1,
         "routes": {
           "paid": {
-            "network": "eip155:72344",
+            "network": "eip155:84532",
             "price": "1000",
-            "asset": "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
             "payTo": "${PAY_TO:?set PAY_TO in .env to the wallet that receives payments}",
             "assetTransferMethod": "eip3009",
             "maxTimeoutSeconds": 300,

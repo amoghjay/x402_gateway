@@ -135,10 +135,11 @@ func TestSpecVectorFields(t *testing.T) {
 	}
 }
 
-// The Radius vector: the shape the Radius facilitator settled on testnet, with the
-// extra.assetTransferMethod echoed as the scheme spec asks.
-func TestRadiusVector(t *testing.T) {
-	b, err := os.ReadFile("testdata/radius_eip3009.json")
+// The signed vector: a payment header a facilitator settled (2026-10-30), with the
+// extra.assetTransferMethod echoed as the scheme spec asks. Its network, asset and token
+// domain are the ones it was signed for; they are pinned here as bare values.
+func TestSignedVector(t *testing.T) {
+	b, err := os.ReadFile("testdata/eip3009_signed_vector.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestSettleResponseHashAliases(t *testing.T) {
 }
 
 func TestPendingKeepsSpecShape(t *testing.T) {
-	h, err := Pending("eip155:72344", "0xpayer", "pay_1").Encode()
+	h, err := Pending("eip155:84532", "0xpayer", "pay_1").Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +261,7 @@ func TestPendingKeepsSpecShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What a spec client reads: success, an empty transaction, the network, the payer.
-	if m["success"] != true || m["transaction"] != "" || m["network"] != "eip155:72344" || m["payer"] != "0xpayer" {
+	if m["success"] != true || m["transaction"] != "" || m["network"] != "eip155:84532" || m["payer"] != "0xpayer" {
 		t.Errorf("spec fields: %v", m)
 	}
 	if _, has := m["errorReason"]; has {

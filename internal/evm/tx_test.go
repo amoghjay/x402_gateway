@@ -56,7 +56,8 @@ func TestRLPEdges(t *testing.T) {
 }
 
 func TestRevertReason(t *testing.T) {
-	// SBC testnet, cancelAuthorization with a junk signature (eth_call, 2026-11-07).
+	// An EIP-3009 token's answer to cancelAuthorization with a junk signature (eth_call,
+	// 2026-11-07).
 	data := "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000001a454950333030393a20696e76616c6964207369676e6174757265000000000000"
 	if got, ok := RevertReason(data); !ok || got != "EIP3009: invalid signature" {
 		t.Errorf("%q %v", got, ok)

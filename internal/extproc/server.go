@@ -693,8 +693,8 @@ func setHeaders(kv ...string) []*corev3.HeaderValueOption {
 	return out
 }
 
-// publicURL rebuilds the URL the caller asked for, for resource.url (radius-cli sell check
-// compares the two). X-Forwarded-Proto wins when a TLS-terminating proxy sits in front;
+// publicURL rebuilds the URL the caller asked for, for resource.url (seller checkers
+// compare the two). X-Forwarded-Proto wins when a TLS-terminating proxy sits in front;
 // Envoy sets it from the downstream connection otherwise.
 func publicURL(h map[string]string) string {
 	return requestScheme(h) + "://" + h[":authority"] + h[":path"]

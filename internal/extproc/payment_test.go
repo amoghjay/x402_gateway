@@ -28,7 +28,7 @@ import (
 )
 
 // The paid path end to end, against miniredis and a fake RPC node, with payments
-// signed by our own buyer: the same code radius clients run, minus the network.
+// signed by our own buyer: the same signing an x402 client does, minus the network.
 
 type node struct {
 	balance atomic.Int64
@@ -90,8 +90,8 @@ func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices
 	store := &reserve.Store{Redis: client}
 	nodeRPC := &chain.RPC{URL: rpc.URL, HTTP: rpc.Client()}
 	pay := &Payments{
-		Balances: map[string]*balance.Cache{chain.Testnet.Network(): {
-			Redis: client, RPC: nodeRPC, Token: chain.SBCAddress, Log: log,
+		Balances: map[string]*balance.Cache{chain.BaseSepolia.Network(): {
+			Redis: client, RPC: nodeRPC, Token: chain.BaseSepolia.TokenAddress(), Log: log,
 		}},
 		Reserve:  store,
 		Deadline: deadline,
@@ -104,13 +104,13 @@ func setupWith(t *testing.T, balanceAtomic int64, deadline time.Duration, prices
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &paid{t: t, redis: mr, node: n, conn: serve(t, s), logs: logs, w: &buyer.Wallet{Key: key, Network: chain.Testnet}, store: store}
+	return &paid{t: t, redis: mr, node: n, conn: serve(t, s), logs: logs, w: &buyer.Wallet{Key: key, Network: chain.BaseSepolia}, store: store}
 }
 
 // payment signs for the demo route's terms, as a client does after reading the 402.
 func (p *paid) payment() string {
 	p.t.Helper()
-	terms := chain.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	terms := chain.BaseSepolia.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	pp, err := p.w.Sign(terms, &x402.Resource{URL: "http://34.173.224.114/get?x=1"}, time.Now(), 5*time.Minute)
 	if err != nil {
 		p.t.Fatal(err)
@@ -207,7 +207,7 @@ func TestPaidRequestIsServedAndCaptured(t *testing.T) {
 	}
 	ext, _ := receipt.Extensions[x402.SettlementExtension].(map[string]any)
 	if !receipt.Success || receipt.Transaction != "" || receipt.Payer != p.w.Address().String() ||
-		receipt.Network != chain.Testnet.Network() || ext["status"] != "pending" || ext["paymentId"] != id {
+		receipt.Network != chain.BaseSepolia.Network() || ext["status"] != "pending" || ext["paymentId"] != id {
 		t.Errorf("receipt = %+v", receipt)
 	}
 	p.decided(Paid)
@@ -246,7 +246,7 @@ func TestReplayIsRefused(t *testing.T) {
 		t.Fatalf("replay: got %v", resp)
 	}
 	pr, err := x402.DecodePaymentRequired(immediateHeaders(t, ir)["payment-required"])
-	if err != nil || !strings.HasPrefix(pr.Error, ReasonReplay+": ") || !strings.Contains(pr.Error, "Pay with:") {
+	if err != nil || !strings.HasPrefix(pr.Error, ReasonReplay+": ") || !strings.Contains(pr.Error, "Payment required: 0.001 USDC on Base Sepolia. Pay with any x402 v2 client") {
 		t.Errorf("402 error = %q, %v", pr.Error, err)
 	}
 	if p.inflight() != "1000" {
@@ -295,7 +295,7 @@ func TestInvalidPaymentIsRefused(t *testing.T) {
 	for name, hdr := range map[string]string{
 		"garbage": "not-base64!!",
 		"wrong terms": func() string { // signed for another price
-			pp, _ := p.w.Sign(chain.Testnet.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300), nil, time.Now(), time.Minute)
+			pp, _ := p.w.Sign(chain.BaseSepolia.ExactRequirements("1", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300), nil, time.Now(), time.Minute)
 			h, _ := pp.Encode()
 			return h
 		}(),
@@ -434,10 +434,10 @@ func TestNoPaymentsWiredStillGets402(t *testing.T) {
 }
 
 func TestReceiptIsSpecShaped(t *testing.T) {
-	r := x402.SettleResponse{Success: true, Network: "eip155:72344", Payer: "0xabc",
+	r := x402.SettleResponse{Success: true, Network: "eip155:84532", Payer: "0xabc",
 		Extensions: map[string]any{x402.SettlementExtension: map[string]string{"status": "pending", "paymentId": "0x1"}}}
 	b, _ := json.Marshal(r)
-	for _, want := range []string{`"success":true`, `"transaction":""`, `"network":"eip155:72344"`, `"x402.dev/settlement"`} {
+	for _, want := range []string{`"success":true`, `"transaction":""`, `"network":"eip155:84532"`, `"x402.dev/settlement"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("receipt %s lacks %s", b, want)
 		}

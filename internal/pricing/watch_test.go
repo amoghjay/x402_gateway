@@ -66,7 +66,7 @@ func TestWatcher(t *testing.T) {
 	store := NewStore()
 	events := make(chan bool, 10)
 	w := &Watcher{
-		Client: client, Namespace: ns, Name: name, Networks: []chain.Profile{chain.Testnet},
+		Client: client, Namespace: ns, Name: name, Networks: []chain.Profile{chain.BaseSepolia},
 		Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		notify: func(ok bool) { events <- ok },
 	}

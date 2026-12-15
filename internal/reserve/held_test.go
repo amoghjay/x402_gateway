@@ -16,7 +16,7 @@ func TestHeldLifecycle(t *testing.T) {
 	ctx := t.Context()
 	t0 := time.Unix(1_900_000_000, 0)
 
-	a := Held{PaymentID: "0xaa", Payer: "0x1", Nonce: "0xaa", Network: "eip155:72344", Token: "0x2", Route: "httproute/demo/x", Amount: "1000", ValidBefore: 1_900_000_300, HeldAt: t0}
+	a := Held{PaymentID: "0xaa", Payer: "0x1", Nonce: "0xaa", Network: "eip155:84532", Token: "0x2", Route: "httproute/demo/x", Amount: "1000", ValidBefore: 1_900_000_300, HeldAt: t0}
 	b := a
 	b.PaymentID, b.Nonce, b.HeldAt = "0xbb", "0xbb", t0.Add(time.Minute)
 	for _, h := range []Held{a, b} {

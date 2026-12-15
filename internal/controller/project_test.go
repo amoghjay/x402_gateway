@@ -2,6 +2,7 @@ package controller
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func sample() *v1alpha1.PaymentPolicy {
 		ObjectMeta: metav1.ObjectMeta{Name: "httpbin", Namespace: "demo"},
 		Spec: v1alpha1.PaymentPolicySpec{
 			TargetRef:           v1alpha1.TargetRef{Group: "gateway.networking.k8s.io", Kind: "HTTPRoute", Name: "httpbin"},
-			Network:             "testnet",
+			Network:             "base-sepolia",
 			Price:               "1000",
 			PayTo:               "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4",
 			AssetTransferMethod: "eip3009",
@@ -33,9 +34,27 @@ func sample() *v1alpha1.PaymentPolicy {
 	}
 }
 
-var testnet = []chain.Profile{chain.Testnet}
+// served is the one network the controller under test was started with.
+var served = []chain.Profile{chain.BaseSepolia}
+
+// otherNet is a network the build knows and the controller was not started with. It is
+// made up, and it is in chain.Profiles only while a test that needs it runs.
+var otherNet = chain.Profile{
+	Name: "othernet", Display: "Other net", Chain: "Other", ChainID: 99999,
+	Token: chain.Token{Symbol: "OUSD", Address: "0x1111111111111111111111111111111111111111", Name: "Other USD", Version: "1", Decimals: 6, USD: true},
+}
+
+// knowOtherNet adds otherNet to the build's profiles for one test. The list is a package
+// variable, so a test that calls this must not run in parallel.
+func knowOtherNet(t *testing.T) {
+	t.Helper()
+	before := chain.Profiles
+	chain.Profiles = append(slices.Clone(before), otherNet)
+	t.Cleanup(func() { chain.Profiles = before })
+}
 
 func TestValidate(t *testing.T) {
+	knowOtherNet(t)
 	cases := []struct {
 		name string
 		edit func(*v1alpha1.PaymentPolicy)
@@ -45,7 +64,7 @@ func TestValidate(t *testing.T) {
 		{"unit mistake", func(p *v1alpha1.PaymentPolicy) { p.Spec.Price = "0.001" }, "price"},
 		{"zero price", func(p *v1alpha1.PaymentPolicy) { p.Spec.Price = "0" }, "price"},
 		{"unknown network", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = "devnet" }, "unknown network"},
-		{"network not charged on", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = "mainnet" }, "not one this filter charges on"},
+		{"network not charged on", func(p *v1alpha1.PaymentPolicy) { p.Spec.Network = otherNet.Name }, "not one this filter charges on"},
 		{"zero address", func(p *v1alpha1.PaymentPolicy) { p.Spec.PayTo = "0x0000000000000000000000000000000000000000" }, "zero address"},
 		{"defaults not applied", func(p *v1alpha1.PaymentPolicy) { p.Spec.AssetTransferMethod = "" }, "assetTransferMethod"},
 		{"timeout out of range", func(p *v1alpha1.PaymentPolicy) { p.Spec.MaxTimeoutSeconds = 601 }, "maxTimeoutSeconds"},
@@ -55,7 +74,7 @@ func TestValidate(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			p := sample()
 			c.edit(p)
-			err := validate(p, testnet)
+			err := validate(p, served)
 			switch {
 			case c.want == "" && err != nil:
 				t.Errorf("refused: %v", err)
@@ -74,7 +93,7 @@ func TestRouteOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := pricing.Route{
-		Network: "eip155:72344", Price: "1000", Asset: chain.SBC,
+		Network: "eip155:84532", Price: "1000", Asset: chain.BaseSepolia.Token.Address,
 		PayTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", AssetTransferMethod: "eip3009",
 		MaxTimeoutSeconds: 300, FailureMode: "Closed", CaptureMode: "Async",
 		Description: "httpbin, one call", MimeType: "application/json",
@@ -98,11 +117,11 @@ func TestTableJSON(t *testing.T) {
 	b.Namespace, b.Spec.TargetRef.Name, b.Spec.Price = "shop", "catalog", "2500"
 	ra, _ := routeOf(a)
 	rb, _ := routeOf(b)
-	data, err := tableJSON(map[string]pricing.Route{routeKey(a): ra, routeKey(b): rb}, nil, nil, pricing.KeysHTTPRoute, testnet)
+	data, err := tableJSON(map[string]pricing.Route{routeKey(a): ra, routeKey(b): rb}, nil, nil, pricing.KeysHTTPRoute, served)
 	if err != nil {
 		t.Fatal(err)
 	}
-	prices, err := pricing.Parse(data, testnet...)
+	prices, err := pricing.Parse(data, served...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +133,7 @@ func TestTableJSON(t *testing.T) {
 		t.Errorf("entry = %+v", e)
 	}
 
-	empty, err := tableJSON(nil, nil, nil, pricing.KeysHTTPRoute, testnet)
+	empty, err := tableJSON(nil, nil, nil, pricing.KeysHTTPRoute, served)
 	if err != nil || !strings.Contains(string(empty), `"routes": {}`) {
 		t.Errorf("empty table = %q, %v", empty, err)
 	}

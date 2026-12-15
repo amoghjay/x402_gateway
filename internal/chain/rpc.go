@@ -30,8 +30,8 @@ type RPC struct {
 	HTTP *http.Client
 }
 
-// NewHTTPClient is the client the filter keeps warm. The Radius RPC answers HTTP/2
-// (behind Cloudflare), so one connection multiplexes a burst of cache misses; a few
+// NewHTTPClient is the client the filter keeps warm. A public RPC usually answers HTTP/2,
+// so one connection multiplexes a burst of cache misses; a few
 // idle connections are kept longer than the keepalive period; every phase of a request
 // has a timeout, so a dead edge cannot hold a goroutine.
 func NewHTTPClient() *http.Client {
@@ -48,9 +48,9 @@ func NewHTTPClient() *http.Client {
 }
 
 // NewFacilitatorHTTPClient is NewHTTPClient without the 2 s limit on response headers.
-// A facilitator's /settle answers only once the transfer is on chain, and on Radius
-// testnet that took more than 2 s several times in the first hundred Sync requests
-// (2026-11-19). The shared limit cut those calls off while the transfer was still on
+// A facilitator's /settle answers only once the transfer is on chain, and on the test
+// network we ran against that took more than 2 s several times in the first hundred Sync
+// requests (2026-11-19). The shared limit cut those calls off while the transfer was still on
 // its way: the buyer was charged and the response withheld. The caller's context is
 // the only limit here.
 func NewFacilitatorHTTPClient() *http.Client {
@@ -231,16 +231,17 @@ func (r *RPC) AuthorizationState(ctx context.Context, token, authorizer evm.Addr
 	return new(big.Int).SetBytes(b).Sign() != 0, nil
 }
 
-// SBCAddress is SBC as a typed address.
-var SBCAddress = func() evm.Address { a, _ := evm.ParseAddress(SBC); return a }()
+// amountDecimals is the decimals of every profile's token (USDC has 6), for the CLIs that
+// take and print amounts in display units.
+const amountDecimals = 6
 
-// FormatSBC renders atomic units as a decimal SBC amount ("1000" → "0.001").
-func FormatSBC(atomic *big.Int) string {
+// FormatAmount renders atomic units as a decimal token amount ("1000" → "0.001").
+func FormatAmount(atomic *big.Int) string {
 	s := atomic.String()
-	if len(s) <= SBCDecimals {
-		s = strings.Repeat("0", SBCDecimals-len(s)+1) + s
+	if len(s) <= amountDecimals {
+		s = strings.Repeat("0", amountDecimals-len(s)+1) + s
 	}
-	whole, frac := s[:len(s)-SBCDecimals], s[len(s)-SBCDecimals:]
+	whole, frac := s[:len(s)-amountDecimals], s[len(s)-amountDecimals:]
 	frac = strings.TrimRight(frac, "0")
 	if frac == "" {
 		return whole
@@ -248,8 +249,8 @@ func FormatSBC(atomic *big.Int) string {
 	return whole + "." + frac
 }
 
-// ParseSBC parses a decimal SBC amount ("0.001") into atomic units (1000).
-func ParseSBC(s string) (*big.Int, error) {
+// ParseAmount parses a decimal token amount ("0.001") into atomic units (1000).
+func ParseAmount(s string) (*big.Int, error) {
 	whole, frac, _ := strings.Cut(strings.TrimSpace(s), ".")
 	if whole == "" && frac == "" {
 		return nil, fmt.Errorf("amount %q: empty", s)
@@ -257,10 +258,10 @@ func ParseSBC(s string) (*big.Int, error) {
 	if whole == "" {
 		whole = "0"
 	}
-	if len(frac) > SBCDecimals {
-		return nil, fmt.Errorf("amount %q has more than %d decimals", s, SBCDecimals)
+	if len(frac) > amountDecimals {
+		return nil, fmt.Errorf("amount %q has more than %d decimals", s, amountDecimals)
 	}
-	frac += strings.Repeat("0", SBCDecimals-len(frac))
+	frac += strings.Repeat("0", amountDecimals-len(frac))
 	v, err := evm.ParseUint256(strings.TrimLeft(whole+frac, "0") + "0")
 	if err != nil {
 		return nil, fmt.Errorf("amount %q: %w", s, err)

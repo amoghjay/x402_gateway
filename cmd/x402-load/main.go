@@ -17,7 +17,7 @@
 // -metrics, the filter pods behind that host:port (a headless Service name) are scraped
 // before and after each step and the change in the gate's own series is printed.
 //
-// Testnet only: it spends the keys' SBC (price × requests) and loads the network's
+// Testnet only: it spends the keys' USDC (price × requests) and loads the network's
 // shared facilitator, so say so to its operators before a large ramp.
 package main
 
@@ -100,7 +100,7 @@ func newLoadFlags(name string) *loadFlags {
 	f.fs.StringVar(&f.class, "class", classPaid, "paid, unpaid or plain")
 	f.fs.StringVar(&f.url, "url", "", "the route to load (required)")
 	f.fs.StringVar(&f.host, "host", "", "Host header, when -url names the gateway by address and the route matches a hostname")
-	f.fs.StringVar(&f.network, "network", "testnet", "the keys' network (paid); mainnet is refused")
+	f.fs.StringVar(&f.network, "network", chain.BaseSepolia.Name, "the keys' network (paid); a mainnet is refused")
 	f.fs.StringVar(&f.keysDir, "keys", "", "directory of buyer *.key files, used round-robin (paid)")
 	f.fs.IntVar(&f.maxInflight, "max-inflight", 500, "requests in flight at most; above it a due request is dropped and counted")
 	f.fs.DurationVar(&f.timeout, "timeout", 15*time.Second, "limit for one request")

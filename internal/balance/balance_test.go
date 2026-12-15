@@ -70,7 +70,7 @@ func setup(t *testing.T, balance int64) *fixture {
 	c := &Cache{
 		Redis: client,
 		RPC:   &chain.RPC{URL: n.srv.URL, HTTP: n.srv.Client()},
-		Token: chain.SBCAddress,
+		Token: chain.BaseSepolia.TokenAddress(),
 		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return &fixture{t: t, redis: mr, node: n, cache: c}

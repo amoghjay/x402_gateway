@@ -16,7 +16,7 @@ import (
 func namedTable(t *testing.T) *pricing.Store {
 	t.Helper()
 	b := strings.Replace(exampleTable(t), "httproute/demo/httpbin", "paid", 1)
-	p, err := pricing.ParseKeys([]byte(b), pricing.KeysName, chain.Testnet)
+	p, err := pricing.ParseKeys([]byte(b), pricing.KeysName, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

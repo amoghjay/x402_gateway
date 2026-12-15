@@ -55,8 +55,8 @@ func fundCmd(args []string) error {
 	fs := flag.NewFlagSet("fund", flag.ContinueOnError)
 	dir := fs.String("keys", "", "directory for the load keys (required; created 0700)")
 	k := fs.Int("k", 10, "how many keys")
-	each := fs.String("each", "0.01", "SBC each key should hold")
-	network := fs.String("network", "testnet", "testnet only")
+	each := fs.String("each", "0.01", "how much of the network's token (USDC) each key should hold")
+	network := fs.String("network", chain.BaseSepolia.Name, "testnets only")
 	from := fs.String("from", "", "the funding key file (default ~/.x402/buyer-<network>.key)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -71,7 +71,7 @@ func fundCmd(args []string) error {
 	if *dir == "" || *k <= 0 {
 		return errors.New("-keys and a positive -k are required")
 	}
-	target, err := chain.ParseSBC(*each)
+	target, err := chain.ParseAmount(*each)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func fundCmd(args []string) error {
 		}
 		need := new(big.Int).Sub(target, bal)
 		if need.Sign() <= 0 {
-			fmt.Printf("%s holds %s SBC\n", w.Address(), chain.FormatSBC(bal))
+			fmt.Printf("%s holds %s %s\n", w.Address(), chain.FormatAmount(bal), p.Token.Symbol)
 			continue
 		}
 		req := p.ExactRequirements(need.String(), w.Address().String(), 300)
@@ -137,7 +137,7 @@ func fundCmd(args []string) error {
 		if !sr.Success {
 			return fmt.Errorf("funding %s: %s", w.Address(), sr.ErrorReason)
 		}
-		fmt.Printf("%s +%s SBC, tx %s\n", w.Address(), chain.FormatSBC(need), p.TxURL(sr.Transaction))
+		fmt.Printf("%s +%s %s, tx %s\n", w.Address(), chain.FormatAmount(need), p.Token.Symbol, p.TxURL(sr.Transaction))
 	}
 	return nil
 }

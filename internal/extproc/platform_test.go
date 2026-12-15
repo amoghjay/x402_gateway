@@ -29,7 +29,7 @@ const (
 // doc is empty, the way the watcher does.
 func platformStore(t *testing.T, noPolicy, doc string) *pricing.Store {
 	t.Helper()
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"`+noPolicy+`"}}}`), chain.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"`+noPolicy+`"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}

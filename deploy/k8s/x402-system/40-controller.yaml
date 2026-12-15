@@ -133,7 +133,7 @@ spec:
           image: us-central1-docker.pkg.dev/x402-envoy/x402/x402-controller:f4bf3ae644fa
           args:
             # The networks a PaymentPolicy may charge on; keep it the same as the filter's.
-            - -networks=testnet,base-sepolia
+            - -networks=base-sepolia
             # controller-runtime's metrics (reconciles, errors, work queue) plus the gate's
             # build info and Radius Platform fetch counts. Off unless set.
             - -metrics-addr=:8080

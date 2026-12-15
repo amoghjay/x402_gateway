@@ -30,7 +30,7 @@ check "paid route asks for a payment" 402 "$code"
 
 required=$(curl -s -D - -o /dev/null "$base/anything/paid" | tr -d '\r' | awk 'tolower($1) == "payment-required:" { print $2 }')
 network=$(printf '%s' "$required" | base64 -d | python3 -c 'import json, sys; print(json.load(sys.stdin)["accepts"][0]["network"])')
-check "the 402 offers SBC on Radius testnet" eip155:72344 "$network"
+check "the 402 offers USDC on Base Sepolia" eip155:84532 "$network"
 
 check "free route is served without the filter" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$base/anything/free")"
 check "unlisted route is refused" "x402 filter: route not priced|503" "$(curl -s -w '|%{http_code}' "$base/get" | tr -d '\n')"

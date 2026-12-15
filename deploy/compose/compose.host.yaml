@@ -16,7 +16,7 @@ services:
       - -prices-dir=/etc/x402/prices
       - -route-from=host # keys are hosts: lower case, no port; unlisted hosts are refused
       - -redis=redis:6379
-      - -networks=testnet
+      - -networks=base-sepolia
 
 configs:
   prices:

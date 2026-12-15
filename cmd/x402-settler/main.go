@@ -1,5 +1,5 @@
 // Command x402-settler drains the settle stream the filter captures into and settles
-// each payment through the Radius facilitator, after the response has gone out
+// each payment through the network's facilitator, after the response has gone out
 // (internal/settle). It is the only process that talks to the facilitator; the request
 // path never does.
 //
@@ -34,11 +34,11 @@ import (
 func main() {
 	version := flag.Bool("version", false, "print the version and exit")
 	redisAddr := flag.String("redis", "", "Redis address (required): the settle stream and the in-flight sums")
-	networks := flag.String("networks", "testnet", "comma-separated networks to settle on (testnet, mainnet)")
+	networks := flag.String("networks", chain.BaseSepolia.Name, "comma-separated networks to settle on")
 	consumer := flag.String("consumer", os.Getenv("POD_NAME"), "this replica's consumer name (default $POD_NAME, then the hostname)")
 	healthAddr := flag.String("health-addr", ":8081", "HTTP address for /healthz, /readyz and Prometheus /metrics")
-	facilitatorURL := flag.String("facilitator-url", os.Getenv("RADIUS_FACILITATOR_URL"), "facilitator base URL (default $RADIUS_FACILITATOR_URL, then the network's)")
-	rpcURL := flag.String("rpc-url", os.Getenv("RADIUS_RPC_URL"), "JSON-RPC URL for authorizationState (default $RADIUS_RPC_URL, then the network's public endpoint); a keyed URL is a secret and is never logged")
+	facilitatorURL := flag.String("facilitator-url", os.Getenv("X402_FACILITATOR_URL"), "facilitator base URL (default $X402_FACILITATOR_URL, then the network's)")
+	rpcURL := flag.String("rpc-url", os.Getenv("X402_RPC_URL"), "JSON-RPC URL for authorizationState (default $X402_RPC_URL, then the network's public endpoint); a keyed URL is a secret and is never logged")
 	settleTimeout := flag.Duration("settle-timeout", settle.DefaultSettleTimeout, "per /settle call")
 	minIdle := flag.Duration("min-idle", settle.DefaultMinIdle, "a pending job idle this long is claimed and retried")
 	debug := flag.Bool("debug", false, "debug logging")

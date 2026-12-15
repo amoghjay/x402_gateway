@@ -61,7 +61,7 @@ func TestParsePlatform(t *testing.T) {
 
 	// A route both priced and on a project is blocked, as neither is clearly meant.
 	both := strings.Replace(string(example(t)), `"routes"`, `"platform":{"httproute/demo/httpbin":{"project":"`+project+`","noPolicy":"deny"}},"routes"`, 1)
-	p, err = Parse([]byte(both), chain.Testnet)
+	p, err = Parse([]byte(both), chain.BaseSepolia)
 	if err == nil {
 		t.Fatal("a route with a price and a project loaded cleanly")
 	}

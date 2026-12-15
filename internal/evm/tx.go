@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// This file is what a submitter needs to put a transaction on Radius without an
+// This file is what a submitter needs to put a transaction on an EVM chain without an
 // Ethereum library: RLP, the EIP-155 legacy transaction, and the revert-reason decoder.
-// Radius accepts legacy and EIP-1559 transactions alike and its priority fee is zero
-// (measured 2026-11-07), so the simpler legacy shape is enough.
+// The chain it was written for accepted legacy and EIP-1559 transactions alike and its
+// priority fee was zero (measured 2026-11-07), so the simpler legacy shape was enough.
 
 // rlpBytes encodes a byte string.
 func rlpBytes(b []byte) []byte {

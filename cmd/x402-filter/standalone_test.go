@@ -30,7 +30,7 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocked := filepath.Join(dir, "blocked.json")
-	if err := os.WriteFile(blocked, []byte(strings.Replace(example(t, "weather"), "eip155:72344", "eip155:1", 1)), 0o600); err != nil {
+	if err := os.WriteFile(blocked, []byte(strings.Replace(example(t, "weather"), "eip155:84532", "eip155:1", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	broken := filepath.Join(dir, "broken.json")
@@ -49,7 +49,7 @@ func TestValidate(t *testing.T) {
 		code int
 		out  string
 	}{
-		{[]string{good}, 0, "priced    weather: 0.001 SBC on testnet"},
+		{[]string{good}, 0, "priced    weather: 0.001 USDC on base-sepolia (eip155:84532)"},
 		{[]string{filepath.Join(good, "prices.json")}, 0, "ok: 1 priced, 0 platform"},
 		{[]string{blocked}, 1, "BLOCKED   weather"},
 		{[]string{broken}, 1, "unreadable"},

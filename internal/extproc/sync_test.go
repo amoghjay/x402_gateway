@@ -37,7 +37,7 @@ type fakeFacilitator struct {
 
 func newFakeFacilitator() *fakeFacilitator {
 	f := &fakeFacilitator{}
-	f.answer(200, `{"success":true,"transaction":"0xfeed","network":"eip155:72344"}`)
+	f.answer(200, `{"success":true,"transaction":"0xfeed","network":"eip155:84532"}`)
 	return f
 }
 
@@ -92,7 +92,7 @@ func syncPrices(t *testing.T) *pricing.Store {
 	}
 	tbl["routes"].(map[string]any)["httproute/demo/httpbin"].(map[string]any)["captureMode"] = pricing.CaptureSync
 	b, _ = json.Marshal(tbl)
-	p, err := pricing.Parse(b, chain.Testnet)
+	p, err := pricing.Parse(b, chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +107,8 @@ func setupSync(t *testing.T, settleTimeout time.Duration, opts ...func(*Payments
 	srv := httptest.NewServer(f.handler())
 	t.Cleanup(srv.Close)
 	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *chain.RPC) {
-		pay.Facilitators = map[string]*facilitator.Client{chain.Testnet.Network(): {URL: srv.URL, HTTP: srv.Client()}}
-		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
+		pay.Facilitators = map[string]*facilitator.Client{chain.BaseSepolia.Network(): {URL: srv.URL, HTTP: srv.Client()}}
+		pay.RPCs = map[string]*chain.RPC{chain.BaseSepolia.Network(): node}
 		pay.SettleTimeout = settleTimeout
 		pay.ConfirmWait = 300 * time.Millisecond // the default would add 2.5 s to every unclear case
 		for _, o := range opts {
@@ -145,7 +145,7 @@ func TestSyncSettlesThenReleases(t *testing.T) {
 	}
 	ext, _ := receipt.Extensions[x402.SettlementExtension].(map[string]any)
 	if !receipt.Success || receipt.Transaction != "0xfeed" || receipt.Payer != p.w.Address().String() ||
-		receipt.Network != chain.Testnet.Network() || ext["status"] != "settled" {
+		receipt.Network != chain.BaseSepolia.Network() || ext["status"] != "settled" {
 		t.Errorf("receipt = %+v", receipt)
 	}
 	if set["cache-control"] != "private, no-store" {
@@ -175,8 +175,8 @@ func TestSyncRefusedSettleWithholdsTheResponse(t *testing.T) {
 		body   string
 		reason string
 	}{
-		"4xx with a reason":    {400, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:72344"}`, "insufficient_funds"},
-		"200 success false":    {200, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:72344"}`, "invalid_transaction_state"},
+		"4xx with a reason":    {400, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532"}`, "insufficient_funds"},
+		"200 success false":    {200, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:84532"}`, "invalid_transaction_state"},
 		"4xx without a reason": {422, `{"error":"nope"}`, x402.ReasonUnexpectedSettle},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -213,9 +213,9 @@ func TestSyncUnknownSettleWithholdsTheResponse(t *testing.T) {
 		delay  time.Duration
 	}{
 		"5xx":                  {502, `bad gateway`, 0},
-		"timeout":              {200, `{"success":true,"transaction":"0xfeed","network":"eip155:72344"}`, 400 * time.Millisecond},
-		"pending":              {200, `{"success":false,"errorReason":"settlement_pending","transaction":"0xabc","network":"eip155:72344"}`, 0},
-		"failed, names a tx":   {200, `{"success":false,"errorReason":"unexpected_settle_error","transaction":"0xabc","network":"eip155:72344"}`, 0},
+		"timeout":              {200, `{"success":true,"transaction":"0xfeed","network":"eip155:84532"}`, 400 * time.Millisecond},
+		"pending":              {200, `{"success":false,"errorReason":"settlement_pending","transaction":"0xabc","network":"eip155:84532"}`, 0},
+		"failed, names a tx":   {200, `{"success":false,"errorReason":"unexpected_settle_error","transaction":"0xabc","network":"eip155:84532"}`, 0},
 		"2xx that is not JSON": {200, `<html>`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -260,8 +260,8 @@ func TestSyncUnclearSettleButUsedOnChainReleases(t *testing.T) {
 	p.decided(SettledOnChain)
 }
 
-// The settle call times out, and the transfer lands a little later: seen on Radius
-// testnet, where it left a buyer charged with a 503. The filter keeps asking the chain
+// The settle call times out, and the transfer lands a little later: seen on a test
+// network, where it left a buyer charged with a 503. The filter keeps asking the chain
 // for a while, so the buyer gets the response.
 func TestSyncLateTransferAfterATimeoutIsStillReleased(t *testing.T) {
 	p, f := setupSync(t, 100*time.Millisecond)
@@ -283,7 +283,7 @@ func TestSyncRetriesWhenTheFacilitatorHasNoWalletFree(t *testing.T) {
 	f.answer(400, `{"error":"No available wallets"}`)
 	go func() {
 		time.Sleep(walletRetry / 2)
-		f.answer(200, `{"success":true,"transaction":"0xfeed","network":"eip155:72344"}`)
+		f.answer(200, `{"success":true,"transaction":"0xfeed","network":"eip155:84532"}`)
 	}()
 	stream, _ := p.request(p.payment())
 	resp := p.respond(stream, "200")
@@ -332,12 +332,12 @@ func TestSyncRedirectIsSettledBeforeRelease(t *testing.T) {
 
 // A Sync route with no facilitator, or no RPC, is refused before the backend is called.
 func TestSyncWithoutAFacilitatorOrRPCFailsClosed(t *testing.T) {
-	fac := map[string]*facilitator.Client{chain.Testnet.Network(): {URL: "http://127.0.0.1:1"}}
+	fac := map[string]*facilitator.Client{chain.BaseSepolia.Network(): {URL: "http://127.0.0.1:1"}}
 	for name, mod := range map[string]func(*Payments, *chain.RPC){
 		"neither": nil,
 		"no RPC":  func(pay *Payments, _ *chain.RPC) { pay.Facilitators = fac },
 		"no facilitator": func(pay *Payments, node *chain.RPC) {
-			pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
+			pay.RPCs = map[string]*chain.RPC{chain.BaseSepolia.Network(): node}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -355,7 +355,7 @@ func TestSyncWithoutAFacilitatorOrRPCFailsClosed(t *testing.T) {
 }
 
 // A facilitator may answer /settle with success for a payment that already settled
-// (Radius testnet does). So a payment whose nonce is used on chain before this request
+// (one we ran against did). So a payment whose nonce is used on chain before this request
 // settles is a replay: it gets a 402 and /settle is never called. This is the case
 // where Redis lost the nonce claim; with the claim, it is refused at the door.
 func TestSyncReplayOfASpentPaymentIsWithheld(t *testing.T) {
@@ -416,8 +416,8 @@ func TestSyncUnreachableFacilitatorAnswersAtOnce(t *testing.T) {
 	url := gone.URL
 	gone.Close() // nothing listens on this port now: connection refused
 	p := setupWith(t, 5000, 0, syncPrices(t), func(pay *Payments, node *chain.RPC) {
-		pay.Facilitators = map[string]*facilitator.Client{chain.Testnet.Network(): {URL: url, HTTP: &http.Client{}}}
-		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
+		pay.Facilitators = map[string]*facilitator.Client{chain.BaseSepolia.Network(): {URL: url, HTTP: &http.Client{}}}
+		pay.RPCs = map[string]*chain.RPC{chain.BaseSepolia.Network(): node}
 		pay.ConfirmWait = 5 * time.Second // would show up in the elapsed time if it were used
 	})
 	stream, _ := p.request(p.payment())
@@ -465,7 +465,7 @@ func TestSyncHeldRecord(t *testing.T) {
 	})
 	t.Run("refused: cleared", func(t *testing.T) {
 		p, f := setupSync(t, 0)
-		f.answer(400, `{"success":false,"errorReason":"invalid_exact_evm_insufficient_balance","transaction":"","network":"eip155:72344"}`)
+		f.answer(400, `{"success":false,"errorReason":"invalid_exact_evm_insufficient_balance","transaction":"","network":"eip155:84532"}`)
 		stream, _ := p.request(p.payment())
 		p.respond(stream, "200")
 		if n := p.held(); n != 0 {
@@ -504,8 +504,8 @@ func TestSyncHeldRecord(t *testing.T) {
 // A refusal that can pass is settled once more while the payment is unspent; one about
 // the payment, or a payment already spent, is not.
 func TestSyncPassingRefusalIsTriedOnceMore(t *testing.T) {
-	const failed = `{"success":false,"errorReason":"invalid_exact_evm_transaction_failed","transaction":"","network":"eip155:72344"}`
-	const ok = `{"success":true,"transaction":"0xfeed","network":"eip155:72344"}`
+	const failed = `{"success":false,"errorReason":"invalid_exact_evm_transaction_failed","transaction":"","network":"eip155:84532"}`
+	const ok = `{"success":true,"transaction":"0xfeed","network":"eip155:84532"}`
 	for name, c := range map[string]struct {
 		first     string
 		then      string
@@ -517,7 +517,7 @@ func TestSyncPassingRefusalIsTriedOnceMore(t *testing.T) {
 		"transaction failed twice":         {failed, failed, false, 402, 2},
 		"transaction failed, nonce spent":  {failed, ok, true, 402, 1},
 		"insufficient balance: never retried": {
-			`{"success":false,"errorReason":"invalid_exact_evm_insufficient_balance","transaction":"","network":"eip155:72344"}`, ok, false, 402, 1},
+			`{"success":false,"errorReason":"invalid_exact_evm_insufficient_balance","transaction":"","network":"eip155:84532"}`, ok, false, 402, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, f := setupSync(t, 0)
@@ -557,7 +557,7 @@ func TestSyncCancelledAuthorizationIsNeverServed(t *testing.T) {
 	})
 	t.Run("during the settle", func(t *testing.T) {
 		p, f := setupSync(t, 0)
-		f.answer(400, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:72344"}`)
+		f.answer(400, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:84532"}`)
 		f.onCall.Store(func() { p.node.used.Store(true) })
 		stream, _ := p.request(p.payment())
 		ir := p.respond(stream, "200").GetImmediateResponse()
@@ -630,7 +630,7 @@ func TestSyncFacilitatorVerify(t *testing.T) {
 // payment settled in the meantime, and that copy's request is the one that paid.
 func TestSyncRefusalIsNotOverriddenByAUsedNonce(t *testing.T) {
 	p, f := setupSync(t, 0)
-	f.answer(400, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:72344"}`)
+	f.answer(400, `{"success":false,"errorReason":"invalid_transaction_state","transaction":"","network":"eip155:84532"}`)
 	f.onCall.Store(func() { p.node.used.Store(true) })
 	stream, _ := p.request(p.payment())
 	ir := p.respond(stream, "200").GetImmediateResponse()

@@ -197,7 +197,7 @@ func TestParseRefuses(t *testing.T) {
 	const base = `{"schema":"radius.policy/0.1","version":3,"project_id":"p","generated_at":"t","mode":"test",
 "defaults":{"unmatched":"allow","failure":{"no_policy":"allow","counter_error":"within"},"client_ip":"remote_addr","headers":{"ratelimit":true,"retry_after":true}},
 "rules":[RULE]}`
-	const option = `{"scheme":"exact","network":"eip155:72344","asset":"0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb","decimals":6,"amount":"1000","pay_to":"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed","facilitator":"https://facilitator.example"}`
+	const option = `{"scheme":"exact","network":"eip155:84532","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","decimals":6,"amount":"1000","pay_to":"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed","facilitator":"https://facilitator.example"}`
 	rule := func(body string) string {
 		return strings.Replace(base, "RULE", `{"uid":"00000000-0000-4000-8000-000000000001","id":"r",`+body+`}`, 1)
 	}

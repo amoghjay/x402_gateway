@@ -51,11 +51,10 @@ spec:
           args:
             # Payments on. Without -redis every priced request gets the 402.
             - -redis=redis.x402-system.svc:6379
-            # Radius testnet (SBC) and Base Sepolia (test USDC, the x402.org test
-            # facilitator, the public rate-limited RPC). Each network's RPC and
-            # facilitator come from its profile; -rpc-url and -facilitator-url name one
-            # endpoint and are refused when more than one network is listed.
-            - -networks=testnet,base-sepolia
+            # Base Sepolia: test USDC, the x402.org test facilitator, the public
+            # rate-limited RPC. The RPC and facilitator come from the network's profile;
+            # -rpc-url and -facilitator-url override them.
+            - -networks=base-sepolia
             # Under the 300 ms messageTimeout the controller sets on every route; a
             # balanceOf read from GKE took 130-270 ms on 2026-11-04.
             - -deadline=250ms
@@ -70,7 +69,7 @@ spec:
             # live RSS is known.
             - name: GOMEMLIMIT
               value: 100MiB
-            # A keyed RPC URL would come from a Secret here, as RADIUS_RPC_URL; keyless
+            # A keyed RPC URL would come from a Secret here, as X402_RPC_URL; keyless
             # for now, so the network's public endpoint is used and nothing is secret.
           ports:
             - name: grpc

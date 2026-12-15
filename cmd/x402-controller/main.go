@@ -53,7 +53,7 @@ func main() {
 	filterNamespace := flag.String("filter-namespace", "", "namespace of the filter's Service (default: the prices namespace)")
 	filterName := flag.String("filter-service", "x402-filter", "name of the filter's Service")
 	filterPort := flag.Int64("filter-port", 9002, "ext_proc port of the filter's Service")
-	networks := flag.String("networks", "testnet", "comma-separated networks a policy may charge on (testnet, mainnet)")
+	networks := flag.String("networks", chain.BaseSepolia.Name, "comma-separated networks a policy may charge on")
 	platformURL := flag.String("platform-api-url", platform.DefaultBaseURL, "the Radius Platform API that spec.platform projects are read from")
 	pollInterval := flag.Duration("platform-poll-interval", controller.DefaultPollInterval, "how often each Radius Platform project's compiled policy is fetched (±10 %); at least 1s")
 	debug := flag.Bool("debug", false, "debug logging")

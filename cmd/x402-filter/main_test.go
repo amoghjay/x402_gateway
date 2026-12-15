@@ -8,25 +8,25 @@ import (
 )
 
 func TestFacilitatorURLs(t *testing.T) {
-	one := []chain.Profile{chain.Testnet}
-	two := []chain.Profile{chain.Testnet, chain.BaseSepolia}
+	one := []chain.Profile{chain.BaseSepolia}
+	two := []chain.Profile{{Name: "othernet", ChainID: 99999, Display: "Other net"}, chain.BaseSepolia}
 	for name, c := range map[string]struct {
 		v    string
 		nets []chain.Profile
 		want map[string]string // nil = an error
 	}{
 		"unset":                      {"", two, map[string]string{}},
-		"bare URL, one network":      {"http://f:8080", one, map[string]string{"testnet": "http://f:8080"}},
-		"bare URL with a query":      {"https://f/x?k=v", one, map[string]string{"testnet": "https://f/x?k=v"}},
+		"bare URL, one network":      {"http://f:8080", one, map[string]string{"base-sepolia": "http://f:8080"}},
+		"bare URL with a query":      {"https://f/x?k=v", one, map[string]string{"base-sepolia": "https://f/x?k=v"}},
 		"bare URL, two networks":     {"http://f:8080", two, nil},
-		"one pair, two networks":     {"testnet=http://f:8080", two, map[string]string{"testnet": "http://f:8080"}},
-		"two pairs":                  {"testnet=http://a, base-sepolia=https://b", two, map[string]string{"testnet": "http://a", "base-sepolia": "https://b"}},
-		"pair with a query":          {"testnet=https://f/x?k=v", two, map[string]string{"testnet": "https://f/x?k=v"}},
+		"one pair, two networks":     {"othernet=http://f:8080", two, map[string]string{"othernet": "http://f:8080"}},
+		"two pairs":                  {"othernet=http://a, base-sepolia=https://b", two, map[string]string{"othernet": "http://a", "base-sepolia": "https://b"}},
+		"pair with a query":          {"othernet=https://f/x?k=v", two, map[string]string{"othernet": "https://f/x?k=v"}},
 		"network not configured":     {"mainnet=http://f", two, nil},
-		"typo in the network":        {"tesnet=http://f", two, nil},
-		"same network twice":         {"testnet=http://a,testnet=http://b", two, nil},
-		"not a URL":                  {"testnet=f:8080", two, nil},
-		"bare URL mixed into a list": {"http://a,testnet=http://b", one, nil},
+		"typo in the network":        {"othernt=http://f", two, nil},
+		"same network twice":         {"othernet=http://a,othernet=http://b", two, nil},
+		"not a URL":                  {"othernet=f:8080", two, nil},
+		"bare URL mixed into a list": {"http://a,othernet=http://b", one, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := facilitatorURLs(c.v, c.nets)

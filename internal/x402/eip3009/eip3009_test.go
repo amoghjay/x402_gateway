@@ -5,27 +5,31 @@ import (
 	"os"
 	"testing"
 
-	"github.com/amoghjay/x402_gateway/internal/chain"
 	"github.com/amoghjay/x402_gateway/internal/evm"
 	"github.com/amoghjay/x402_gateway/internal/x402"
 )
 
-func sbcDomain(p chain.Profile) Domain {
-	c, _ := evm.ParseAddress(chain.SBC)
-	return Domain{Name: chain.SBCName, Version: chain.SBCVersion, ChainID: p.ChainID, VerifyingContract: c}
+// vectorDomain is the EIP-712 domain the pinned vectors in this file were computed for:
+// a token whose domain is name "Stable Coin", version "1", at the contract below, on the
+// given chain id. The values are kept as they were signed; they name no network this
+// build serves.
+func vectorDomain(chainID uint64) Domain {
+	c, _ := evm.ParseAddress("0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb")
+	return Domain{Name: "Stable Coin", Version: "1", ChainID: chainID, VerifyingContract: c}
 }
 
-// The separators SBC's DOMAIN_SEPARATOR() returned on 2026-10-30 (make verify-radius).
+// The separators that token's DOMAIN_SEPARATOR() returned on its two chains on
+// 2026-10-30: our encoding of the domain is the contract's, byte for byte.
 func TestDomainSeparatorMatchesChain(t *testing.T) {
 	cases := map[string]struct {
-		p    chain.Profile
-		want string
+		chainID uint64
+		want    string
 	}{
-		"testnet": {chain.Testnet, "0x153e02f2c4163dc3c9109ee8a3e7adb2a19e6071115ec74f8573c6638068081d"},
-		"mainnet": {chain.Mainnet, "0xad9d505934aea9cff020dd1fe24aafd01930aed2b6a477d2cd73d55d6f45cc27"},
+		"chain 72344":  {72344, "0x153e02f2c4163dc3c9109ee8a3e7adb2a19e6071115ec74f8573c6638068081d"},
+		"chain 723487": {723487, "0xad9d505934aea9cff020dd1fe24aafd01930aed2b6a477d2cd73d55d6f45cc27"},
 	}
 	for name, c := range cases {
-		sep := sbcDomain(c.p).Separator()
+		sep := vectorDomain(c.chainID).Separator()
 		if got := evm.Hex(sep[:]); got != c.want {
 			t.Errorf("%s: separator %s, chain says %s", name, got, c.want)
 		}
@@ -37,7 +41,7 @@ func TestDomainSeparatorMatchesChain(t *testing.T) {
 
 func loadVector(t *testing.T) (x402.EIP3009Payload, string) {
 	t.Helper()
-	b, err := os.ReadFile("../testdata/radius_eip3009.json")
+	b, err := os.ReadFile("../testdata/eip3009_signed_vector.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,15 +68,15 @@ func TestVectorRecoversToSigner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := evm.Recover(Digest(sbcDomain(chain.Testnet), auth), sig)
+	got, err := evm.Recover(Digest(vectorDomain(72344), auth), sig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.String() != signer {
 		t.Errorf("recovered %s, vector signer %s", got, signer)
 	}
-	// Under the mainnet domain the same bytes recover someone else.
-	if other, _ := evm.Recover(Digest(sbcDomain(chain.Mainnet), auth), sig); other == got {
+	// Under another chain id the same bytes recover someone else.
+	if other, _ := evm.Recover(Digest(vectorDomain(723487), auth), sig); other == got {
 		t.Error("chain id is not part of the digest")
 	}
 	if w := auth.Wire(); w != p.Authorization {

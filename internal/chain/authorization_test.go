@@ -30,7 +30,7 @@ func rpcServer(t *testing.T, word string, sawData *string) *httptest.Server {
 			*sawData = call["data"]
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"` + word + `"}`))
 		case "eth_chainId":
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x11a98"}`))
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x14a34"}`))
 		default:
 			t.Errorf("unexpected method %s", req.Method)
 		}
@@ -55,7 +55,7 @@ func TestAuthorizationState(t *testing.T) {
 		var data string
 		srv := rpcServer(t, c.word, &data)
 		rpc := &RPC{URL: srv.URL, HTTP: srv.Client()}
-		used, err := rpc.AuthorizationState(context.Background(), SBCAddress, authorizer, nonce)
+		used, err := rpc.AuthorizationState(context.Background(), BaseSepolia.TokenAddress(), authorizer, nonce)
 		srv.Close()
 		if err != nil || used != c.want {
 			t.Errorf("word %s: used=%v err=%v, want %v", c.word, used, err, c.want)

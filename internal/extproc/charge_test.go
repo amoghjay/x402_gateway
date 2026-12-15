@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/amoghjay/x402_gateway/internal/chain"
+	"github.com/amoghjay/x402_gateway/internal/paywall"
 	"github.com/amoghjay/x402_gateway/internal/policy"
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 	"github.com/amoghjay/x402_gateway/internal/x402"
@@ -52,7 +53,7 @@ func setupCharge(t *testing.T, opts ...func(*Payments)) (*paid, *fakeFacilitator
 	f := newFakeFacilitator()
 	srv := httptest.NewTLSServer(f.handler())
 	t.Cleanup(srv.Close)
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.Testnet)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func setupCharge(t *testing.T, opts ...func(*Payments)) (*paid, *fakeFacilitator
 	store := pricing.NewStore()
 	store.Set(p)
 	pd := setupWith(t, 5000, 0, store, func(pay *Payments, node *chain.RPC) {
-		pay.RPCs = map[string]*chain.RPC{chain.Testnet.Network(): node}
+		pay.RPCs = map[string]*chain.RPC{chain.BaseSepolia.Network(): node}
 		pay.FacilitatorHTTP = srv.Client() // trusts the test server's certificate
 		pay.ConfirmWait = 300 * time.Millisecond
 		for _, o := range opts {
@@ -126,9 +127,9 @@ func TestChargeOffersEveryOption(t *testing.T) {
 		t.Fatalf("offered %d options, want all 3", len(pr.Accepts))
 	}
 	want := []struct{ network, asset, method string }{
-		{"eip155:72344", "0x33ad9e4BD16B69B5BFdED37D8B5D9fF9aba014Fb", "eip3009"},
-		{"eip155:84532", "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "eip3009"},
-		{"eip155:84532", "0xf9FB20B8E097904f0aB7d12e9DbeE88f2dcd0F16", "permit2"},
+		{"eip155:84532", "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "eip3009"}, // USDC on Base Sepolia
+		{"eip155:99999", "0x1111111111111111111111111111111111111111", "eip3009"}, // a network with no profile
+		{"eip155:84532", "0x2222222222222222222222222222222222222222", "permit2"}, // not the network's token
 	}
 	for i, w := range want {
 		a := pr.Accepts[i]
@@ -138,17 +139,36 @@ func TestChargeOffersEveryOption(t *testing.T) {
 		}
 	}
 	// extra exactly as the document wrote it, including a field this filter does not model.
-	if ex, _ := raw[0]["extra"].(map[string]any); ex["futureExtra"] == nil || ex["name"] != "Stable Coin" {
-		t.Errorf("first option's extra = %v", raw[0]["extra"])
+	wantExtra := []string{
+		`{"assetTransferMethod":"eip3009","futureExtra":{"kept":true},"name":"USDC","version":"2"}`,
+		`{"assetTransferMethod":"eip3009","name":"Other USD","version":"1"}`,
+		`{"assetTransferMethod":"permit2","name":"Third USD","version":"1"}`,
+	}
+	for i, want := range wantExtra {
+		if got, _ := json.Marshal(raw[i]["extra"]); string(got) != want {
+			t.Errorf("option %d's extra = %s, want %s", i, got, want)
+		}
 	}
 	if pr.Resource.Description != "One paid item through the Envoy gate" {
 		t.Errorf("description %q", pr.Resource.Description)
 	}
-	// One radius-cli command pays the two options it can, Base Sepolia included although
-	// this filter does not take that network itself; the Permit2 SBC option is left out.
-	if !strings.Contains(pr.Error, "radius-cli --network testnet wallet pay get") ||
-		!strings.Contains(pr.Error, "--networks radius,base --threshold 0.001 (3 payment options; see the response body)") {
+	// The error line leads with the first option and says there are more.
+	if pr.Error != "Payment required: 0.001 USDC on Base Sepolia. Pay with any x402 v2 client (exact, EIP-3009). (3 payment options; see the response body)" {
 		t.Errorf("error line %q", pr.Error)
+	}
+	// The body describes the two tokens this build has no profile for by the option's own word.
+	var body struct {
+		Extensions map[string]struct {
+			Info paywall.HowToPay `json:"info"`
+		} `json:"extensions"`
+	}
+	if err := json.Unmarshal(resp.GetImmediateResponse().GetBody(), &body); err != nil {
+		t.Fatal(err)
+	}
+	opts := body.Extensions[paywall.HowToPayExtension].Info.Options
+	if len(opts) != 3 || opts[0].Asset != "USDC" || opts[0].Network != "Base Sepolia" ||
+		opts[1].Asset != "tokens" || opts[1].Network != "eip155:99999" || opts[2].Asset != "tokens" || opts[2].Method != "permit2" {
+		t.Errorf("body options %+v", opts)
 	}
 	p.decided(PaymentRequired)
 }
@@ -187,6 +207,10 @@ func TestChargePaidThroughTheOptionsFacilitator(t *testing.T) {
 		t.Error("in-flight amount not released after settling")
 	}
 	p.decided(Settled)
+	// Taken by this filter itself (the Sync path), not handed to the facilitator unchecked.
+	if logs := p.logs.String(); strings.Contains(logs, `"via":"facilitator"`) {
+		t.Errorf("the known EIP-3009 option went down the facilitator-only path:\n%s", logs)
+	}
 
 	// The same payment again: its nonce is claimed, so a 402, and nothing is settled.
 	_, resp = p.chargeRequest(hdr)
@@ -196,6 +220,40 @@ func TestChargePaidThroughTheOptionsFacilitator(t *testing.T) {
 	if f.calls.Load() != 1 {
 		t.Errorf("/settle called %d times after a replay", f.calls.Load())
 	}
+}
+
+// The EIP-3009 option on a network this filter has no profile for: nothing is checked here
+// (no domain, no balance), so its facilitator decides, as for Permit2.
+func TestChargeUnknownNetworkGoesThroughItsFacilitator(t *testing.T) {
+	p, f := setupCharge(t)
+	_, resp := p.chargeRequest("")
+	pr, _ := offered(t, resp)
+	terms := pr.Accepts[1]
+	// A wallet on that network, as the buyer's client knows it: the option's own domain.
+	elsewhere := chain.Profile{Name: "othernet", ChainID: 99999, Token: chain.Token{Address: terms.Asset, Name: terms.Extra.Name, Version: terms.Extra.Version, Decimals: 6}}
+
+	stream, resp := p.chargeRequest(p.sign(elsewhere, terms))
+	if resp.GetRequestHeaders() == nil {
+		t.Fatalf("request phase: %v (logs %s)", resp, p.logs)
+	}
+	if f.verifyCalls.Load() != 1 || f.calls.Load() != 0 {
+		t.Fatalf("verify %d, settle %d before the backend answered", f.verifyCalls.Load(), f.calls.Load())
+	}
+	if p.inflight() != "" {
+		t.Error("reserved against a balance this filter cannot read")
+	}
+	resp = p.respond(stream, "200")
+	set, _ := mutations(t, resp.GetResponseHeaders().GetResponse())
+	if receipt, err := x402.DecodeSettleResponse(set["payment-response"]); err != nil || !receipt.Success || f.calls.Load() != 1 {
+		t.Fatalf("receipt %+v, %v; settle calls %d", receipt, err, f.calls.Load())
+	}
+	if body := f.last.Load().(string); !strings.Contains(body, `"network":"eip155:99999"`) || !strings.Contains(body, `"name":"Other USD"`) {
+		t.Errorf("settle request: %s", body)
+	}
+	if logs := p.logs.String(); !strings.Contains(logs, `"via":"facilitator"`) {
+		t.Errorf("not the facilitator-only path:\n%s", logs)
+	}
+	p.decided(Settled)
 }
 
 // A Permit2 payment, as a client builds it for the third option. The signature is not
@@ -419,7 +477,7 @@ func TestChargeAcceptedMatchesNoOption(t *testing.T) {
 // A refused settle withholds the response with a 402 that still offers every option.
 func TestChargeRefusedSettleOffersEveryOptionAgain(t *testing.T) {
 	p, f := setupCharge(t)
-	f.answer(400, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:72344"}`)
+	f.answer(400, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532"}`)
 	_, resp := p.chargeRequest("")
 	pr, _ := offered(t, resp)
 	stream, _ := p.chargeRequest(p.signFor(pr.Accepts[0]))

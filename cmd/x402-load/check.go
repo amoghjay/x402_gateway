@@ -46,8 +46,8 @@ func verdict(status int, used bool) string {
 func checkCmd(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	in := fs.String("in", "", "a run's JSON lines (required; - for stdin)")
-	network := fs.String("network", "testnet", "the network the run paid on")
-	rpcURL := fs.String("rpc-url", os.Getenv("RADIUS_RPC_URL"), "JSON-RPC URL (default $RADIUS_RPC_URL, then the network's public endpoint)")
+	network := fs.String("network", chain.BaseSepolia.Name, "the network the run paid on")
+	rpcURL := fs.String("rpc-url", os.Getenv("X402_RPC_URL"), "JSON-RPC URL (default $X402_RPC_URL, then the network's public endpoint)")
 	par := fs.Int("parallel", 8, "authorizationState reads in flight")
 	if err := fs.Parse(args); err != nil {
 		return err

@@ -174,7 +174,7 @@ func requestAttributes(pp *v1alpha1.PaymentPolicy) []any {
 }
 
 // messageTimeout is Envoy's per-message budget for the route. Async: 300 ms, raised from
-// the 200 ms default on 2026-11-04 (the testnet RPC answered in 130-270 ms on the first
+// the 200 ms default on 2026-11-04 (the RPC we ran against answered in 130-270 ms on the first
 // live run, and the filter's own request deadline, 250 ms, must fit under it with the hop
 // to spare). Sync: long enough for the facilitator's /settle on the response phase.
 // Envoy Gateway has one value for both phases, so on a Sync route a hung filter on the

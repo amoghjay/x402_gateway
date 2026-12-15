@@ -72,13 +72,14 @@ const (
 	SyncMessageTimeout  = 10 * time.Second
 )
 
-// MaxPrice is 2^53 - 1 atomic units (about 9e9 SBC): the filter's in-flight sums are
+// MaxPrice is 2^53 - 1 atomic units (about 9e9 USDC): the filter's in-flight sums are
 // compared in Redis Lua, whose numbers are doubles, exact only up to there. The CRD
 // caps price at 15 digits for the same reason.
 var MaxPrice = new(big.Int).SetUint64(1<<53 - 1)
 
-// Bounds on maxTimeoutSeconds. Buyers clamp it to 600 (radius-sdk) and `radius-cli sell
-// check` warns below 30; it also bounds how long a signature, and so a reservation, lives.
+// Bounds on maxTimeoutSeconds. A buyer SDK clamps it to 600 and a seller-side checker
+// warns below 30; it also bounds how long a signature, and so a
+// reservation, lives.
 const (
 	MinTimeoutSeconds = 30
 	MaxTimeoutSeconds = 600
@@ -107,7 +108,7 @@ type PlatformRoute struct {
 
 // Route is the price of one HTTPRoute. Keys in Table.Routes are "httproute/<ns>/<name>".
 type Route struct {
-	Network             string `json:"network"` // CAIP-2, e.g. "eip155:72344"
+	Network             string `json:"network"` // CAIP-2, e.g. "eip155:84532"
 	Price               string `json:"price"`   // atomic units of the network's token, decimal string: "1000" = 0.001 at 6 decimals
 	Asset               string `json:"asset"`
 	PayTo               string `json:"payTo"`

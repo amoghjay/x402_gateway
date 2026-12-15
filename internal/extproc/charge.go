@@ -30,7 +30,7 @@ import (
 //     replay claim, the option's facilitator's /verify, response held, /settle, release.
 //
 // Keeping a replay claim and a held-payment record goes beyond §6.2, which says a gate keeps
-// no record of payments. It is a stated deviation: the Radius testnet facilitator answered a
+// no record of payments. It is a stated deviation: a facilitator we ran against answered a
 // repeated /settle with success (re-tested 2026-11-20), so the facilitator alone does not
 // stop a replay.
 
@@ -175,7 +175,7 @@ func (s *Server) platformCharge(ctx context.Context, h map[string]string, st *re
 	}
 	offers := offersFor(key, d, table)
 	// The 402 describes each option by its own network and token, whether or not this
-	// filter takes it itself: radius-cli pays the facilitator-only ones too.
+	// filter takes it itself: an x402 client can pay the facilitator-only ones too.
 	shown := make([]paywall.Offer, len(offers))
 	for i, o := range offers {
 		shown[i] = paywall.NewOffer(o.req, d.Accepts[i].Decimals)

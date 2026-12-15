@@ -85,7 +85,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	fac := &fakeFacilitator{}
-	fac.answer(200, `{"success":true,"transaction":"0xabc","network":"eip155:72344","payer":"0x1"}`)
+	fac.answer(200, `{"success":true,"transaction":"0xabc","network":"eip155:84532","payer":"0x1"}`)
 	facSrv := httptest.NewServer(fac)
 	t.Cleanup(facSrv.Close)
 	fc := &fakeChain{}
@@ -99,8 +99,8 @@ func setup(t *testing.T) *fixture {
 	key, _ := evm.GeneratePrivateKey()
 	s := &Settler{
 		Redis:        client,
-		Facilitators: map[string]*facilitator.Client{chain.Testnet.Network(): {URL: facSrv.URL, HTTP: facSrv.Client()}},
-		RPCs:         map[string]*chain.RPC{chain.Testnet.Network(): {URL: chainSrv.URL, HTTP: chainSrv.Client()}},
+		Facilitators: map[string]*facilitator.Client{chain.BaseSepolia.Network(): {URL: facSrv.URL, HTTP: facSrv.Client()}},
+		RPCs:         map[string]*chain.RPC{chain.BaseSepolia.Network(): {URL: chainSrv.URL, HTTP: chainSrv.Client()}},
 		Reserve:      store,
 		Log:          slog.New(slog.NewJSONHandler(logs, nil)),
 		Consumer:     "settler-test",
@@ -111,13 +111,13 @@ func setup(t *testing.T) *fixture {
 	if err := s.ensureGroup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{t: t, redis: mr, fac: fac, chain: fc, store: store, s: s, logs: logs, w: &buyer.Wallet{Key: key, Network: chain.Testnet}, ctx: ctx}
+	return &fixture{t: t, redis: mr, fac: fac, chain: fc, store: store, s: s, logs: logs, w: &buyer.Wallet{Key: key, Network: chain.BaseSepolia}, ctx: ctx}
 }
 
 // capture puts one job on the stream as the filter would, with its reservation.
 func (f *fixture) capture(validFor time.Duration) reserve.Job {
 	f.t.Helper()
-	terms := chain.Testnet.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
+	terms := chain.BaseSepolia.ExactRequirements("1000", "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4", 300)
 	pp, err := f.w.Sign(terms, nil, time.Now(), validFor)
 	if err != nil {
 		f.t.Fatal(err)
@@ -131,7 +131,7 @@ func (f *fixture) capture(validFor time.Duration) reserve.Job {
 	}
 	job := reserve.Job{
 		PaymentID: evm.Hex(nonce[:]), Payer: f.w.Address().String(), Route: "httproute/demo/httpbin", Amount: "1000",
-		Network: chain.Testnet.Network(), ValidBefore: time.Now().Add(validFor).Unix(), Payment: hdr,
+		Network: chain.BaseSepolia.Network(), ValidBefore: time.Now().Add(validFor).Unix(), Payment: hdr,
 		Requirements: terms, ServedAt: time.Now(),
 	}
 	if _, err := f.store.Capture(f.ctx, job); err != nil {
@@ -171,7 +171,7 @@ func (f *fixture) outcome(o Outcome) {
 
 func TestSettled(t *testing.T) {
 	f := setup(t)
-	settled := map[string]string{"network": chain.Testnet.Network(), "outcome": string(Settled)}
+	settled := map[string]string{"network": chain.BaseSepolia.Network(), "outcome": string(Settled)}
 	before := metricstest.Value(t, "x402_settler_outcomes_total", settled)
 	f.capture(5 * time.Minute)
 	if f.inflight() != "1000" {
@@ -185,7 +185,7 @@ func TestSettled(t *testing.T) {
 	if got := metricstest.Value(t, "x402_settler_outcomes_total", settled); got != before+1 {
 		t.Errorf("settled outcomes = %v, want %v", got, before+1)
 	}
-	if !strings.Contains(f.logs.String(), chain.Testnet.TxURL("0xabc")) {
+	if !strings.Contains(f.logs.String(), chain.BaseSepolia.TxURL("0xabc")) {
 		t.Error("explorer link not logged")
 	}
 	if n := f.fac.calls.Load(); n != 1 {
@@ -196,7 +196,7 @@ func TestSettled(t *testing.T) {
 // A 402 from the facilitator is final: acknowledged, released, and loudly logged.
 func TestDefiniteFailure(t *testing.T) {
 	f := setup(t)
-	f.fac.answer(402, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:72344"}`)
+	f.fac.answer(402, `{"success":false,"errorReason":"insufficient_funds","transaction":"","network":"eip155:84532"}`)
 	f.capture(5 * time.Minute)
 	f.step()
 	if f.pending() != 0 || f.inflight() != "" {

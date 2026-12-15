@@ -136,8 +136,8 @@ func TestCaptureRoundTrip(t *testing.T) {
 	mr, s := setup(t)
 	job := Job{
 		PaymentID: "pay_1", Payer: payer.String(), Route: "httproute/demo/httpbin", Amount: "1000",
-		Network: chain.Testnet.Network(), ValidBefore: 1_900_000_000, Payment: "eyJ4NDAyVmVyc2lvbiI6Mn0",
-		Requirements: chain.Testnet.ExactRequirements("1000", payer.String(), 300),
+		Network: chain.BaseSepolia.Network(), ValidBefore: 1_900_000_000, Payment: "eyJ4NDAyVmVyc2lvbiI6Mn0",
+		Requirements: chain.BaseSepolia.ExactRequirements("1000", payer.String(), 300),
 		ServedAt:     time.UnixMilli(1_700_000_000_000),
 	}
 	id, err := s.Capture(ctx, job)
