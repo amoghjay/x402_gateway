@@ -17,8 +17,8 @@ import (
 // validate is `x402-filter validate [-networks …] [-route-keys …] [-route-from …] <dir | prices.json>`:
 // it reads a table the way the filter would, through the same code, and prints what each
 // route would do. Nothing is started and nothing is called. It returns the exit code: 0
-// when every route loads, 1 when the table is unreadable, a route is blocked, or a Radius
-// Platform route has no policy file to enforce, 2 for a usage error.
+// when every route loads, 1 when the table is unreadable, a route is blocked, or a route
+// decided by policy rules has no policy document to enforce, 2 for a usage error.
 func validate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -71,11 +71,11 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	for _, k := range p.PlatformKeys() {
 		r, _ := p.Platform(k)
 		if pol := p.Policy(r.Project); pol != nil {
-			_, _ = fmt.Fprintf(stdout, "platform  %s: project %s, policy version %d, %d rules\n", k, r.Project, pol.Version, len(pol.Rules))
+			_, _ = fmt.Fprintf(stdout, "rules     %s: policy document %s, version %d, %d rules\n", k, r.Project, pol.Version, len(pol.Rules))
 			continue
 		}
 		problems++
-		_, _ = fmt.Fprintf(stdout, "NO POLICY %s: project %s has no loadable %s beside the table\n", k, r.Project, pricing.PolicyKey(r.Project))
+		_, _ = fmt.Fprintf(stdout, "NO POLICY %s: no loadable %s beside the table\n", k, pricing.PolicyKey(r.Project))
 	}
 	for _, k := range p.BlockedKeys() {
 		why, _ := p.Blocked(k)
@@ -86,7 +86,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stdout, "%d problem(s)\n", problems)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "ok: %d priced, %d platform\n", p.Len(), p.PlatformLen())
+	_, _ = fmt.Fprintf(stdout, "ok: %d priced, %d rules\n", p.Len(), p.PlatformLen())
 	return 0
 }
 

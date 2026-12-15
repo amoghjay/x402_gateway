@@ -1,0 +1,74 @@
+# A route decided by policy rules instead of one price. Its path is longer than the demo
+# route's `/`, so it wins for /anything/rules.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: httpbin-rules
+  namespace: demo
+spec:
+  parentRefs:
+    - name: x402
+      namespace: gateway
+      sectionName: http
+  hostnames:
+    - x402-22ade072.nip.io
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /anything/rules
+      backendRefs:
+        - name: httpbin
+          port: 8080
+---
+# No top-level price: each request is decided by the first rule that matches it. The
+# controller compiles the rules into a policy document in the price-table ConfigMap, and
+# the filter enforces it. See README.md here for what each path answers.
+apiVersion: x402.dev/v1alpha1
+kind: PaymentPolicy
+metadata:
+  name: httpbin-rules
+  namespace: demo
+spec:
+  targetRef:
+    name: httpbin-rules
+  network: base-sepolia
+  payTo: "0x2a521BC1C1fda5C366aEf14A8326152de5EBfBe4"
+  unmatched: Allow # a path under /anything/rules that no rule names is served free
+  rules:
+    - name: free
+      match:
+        path: /anything/rules/free
+        methods: [GET]
+      action: Allow
+    - name: blocked
+      match:
+        path: /anything/rules/blocked
+      action: Deny
+      deny:
+        status: 403
+        code: not_for_sale
+    - name: limited
+      match:
+        path: /anything/rules/limited
+      rateLimit: # 5 a minute over all clients together, then 429
+        key: Global
+        quota: 5
+        window: 1m
+      action: Allow
+    - name: metered
+      match:
+        path: /anything/rules/metered
+      freeQuota: # 3 a minute free for each client address, then charged
+        key: IP
+        quota: 3
+        window: 1m
+      action: Charge
+      price: "1000" # atomic units: 0.001 USDC
+      description: Metered item
+    - name: paid
+      match:
+        path: /anything/rules/paid/:id
+      action: Charge
+      price: "1000"
+      description: One paid item through the Envoy gate

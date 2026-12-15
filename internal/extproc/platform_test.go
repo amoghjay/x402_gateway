@@ -143,7 +143,7 @@ func TestPlatformAllowAndDeny(t *testing.T) {
 	// blocked endpoint falls to the default.
 	continued(t, pt.request(pt.conn(), "HEAD", "/anything/platform/blocked", "203.0.113.5:4711"))
 
-	for _, want := range []string{`"decision":"rule_allowed"`, `"decision":"rule_denied"`, `"rule":"get-anything-platform-blocked/deny"`, `"policyVersion":2`, `"project":"` + platformProject + `"`} {
+	for _, want := range []string{`"decision":"rule_allowed"`, `"decision":"rule_denied"`, `"rule":"get-anything-platform-blocked/deny"`, `"policyVersion":2`, `"policy":"` + platformProject + `"`} {
 		if !strings.Contains(pt.logs.String(), want) {
 			t.Errorf("log lacks %s", want)
 		}

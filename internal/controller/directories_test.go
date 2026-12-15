@@ -1,17 +1,18 @@
 package controller
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	compiled "github.com/amoghjay/x402_gateway/internal/policy"
-	"github.com/amoghjay/x402_gateway/internal/pricing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/amoghjay/x402_gateway/internal/webbotauth"
 )
 
@@ -79,109 +80,164 @@ func (f *fakeDirectory) client() *http.Client {
 	return c
 }
 
-// agentDoc is the test document at version v with a signature_agent rule naming origins.
-func agentDoc(t *testing.T, v int, origins ...string) []byte {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(docVersion(t, v), &doc); err != nil {
-		t.Fatal(err)
-	}
-	doc["schema"] = "radius.policy/0.2"
-	list := make([]any, len(origins))
-	for i, o := range origins {
-		list[i] = o
-	}
-	rule := doc["rules"].([]any)[1].(map[string]any) // get-anything-platform-free/allow
-	rule["match"].(map[string]any)["agent"] = map[string]any{"signature_agent": list}
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+// dirTest drives a Directories by hand: a clock the test moves, and the loop run one pass
+// at a time.
+type dirTest struct {
+	p     *Directories
+	clock time.Time
 }
 
-func TestPollerFetchesNamedDirectories(t *testing.T) {
+func newDirTest(t *testing.T, c *http.Client) *dirTest {
+	t.Helper()
+	dt := &dirTest{clock: time.Unix(1_760_000_000, 0)}
+	dt.p = NewDirectories()
+	dt.p.Client, dt.p.UserAgent = c, "x402-controller/test"
+	dt.p.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
+	dt.p.now = func() time.Time { return dt.clock }
+	return dt
+}
+
+// step advances the clock and runs one pass of the loop; it returns the policies enqueued
+// for reconciling.
+func (dt *dirTest) step(d time.Duration) []string {
+	dt.clock = dt.clock.Add(d)
+	dt.p.refresh(context.Background())
+	var out []string
+	for {
+		select {
+		case e := <-dt.p.events:
+			out = append(out, e.Object.GetNamespace()+"/"+e.Object.GetName())
+		default:
+			return out
+		}
+	}
+}
+
+func named(origin string, policies ...string) map[string][]client.ObjectKey {
+	var keys []client.ObjectKey
+	for _, p := range policies {
+		ns, name, _ := strings.Cut(p, "/")
+		keys = append(keys, client.ObjectKey{Namespace: ns, Name: name})
+	}
+	return map[string][]client.ObjectKey{origin: keys}
+}
+
+func TestDirectoriesFetchesNamedOrigins(t *testing.T) {
 	fd := newFakeDirectory(t)
 	other := newFakeDirectory(t) // a directory no policy names
 	origin := fd.URL             // https://127.0.0.1:port
-	fp := newFakePlatform(t)
-	fp.set(agentDoc(t, 2, origin), 0)
-	pt := newPollerTest(t, fp, platformPolicy("shop", "metered", "radius-platform"))
-	pt.p.DirectoryClient = fd.client()
+	dt := newDirTest(t, fd.client())
 
-	// Enqueued for the document and again for its keys; a repeat reconcile is harmless.
-	if got := pt.step(0); len(got) == 0 || got[len(got)-1] != "shop/metered" {
-		t.Fatalf("enqueued %v after the first poll", got)
+	// Nothing named: nothing fetched, nothing enqueued.
+	if got := dt.step(0); len(got) != 0 || fd.requests() != 0 {
+		t.Fatalf("with nothing named: enqueued %v, %d fetches", got, fd.requests())
 	}
-	st, ok := pt.p.Directory(origin)
+
+	dt.p.Name(named(origin, "shop/metered"))
+	select {
+	case <-dt.p.kick:
+	default:
+		t.Fatal("a newly named origin did not wake the loop")
+	}
+	if got := dt.step(0); len(got) != 1 || got[0] != "shop/metered" {
+		t.Fatalf("enqueued %v after the first fetch", got)
+	}
+	st, ok := dt.p.Directory(origin)
 	if !ok || st.Err != "" || st.Directory == nil || len(st.Directory.Keys) != 1 || st.Directory.Keys[0].Thumbprint != dirKeyThumb {
 		t.Fatalf("directory %+v %v", st, ok)
 	}
-	if o := pt.p.ProjectOrigins(testProject); len(o) != 1 || o[0] != origin {
-		t.Fatalf("project origins %v", o)
+	if o := dt.p.Origins(); len(o) != 1 || o[0] != origin {
+		t.Fatalf("origins %v", o)
 	}
 	if other.requests() != 0 {
-		t.Fatal("fetched a directory the policy does not name")
+		t.Fatal("fetched a directory no policy names")
 	}
 
-	// Kept for its max-age (10 minutes): no refetch before.
-	pt.step(5 * time.Minute)
-	if n := fd.requests(); n != 1 {
-		t.Fatalf("%d fetches inside the max-age", n)
+	// Kept for its max-age (10 minutes): no refetch before, and nothing to reconcile.
+	if got := dt.step(5 * time.Minute); len(got) != 0 || fd.requests() != 1 {
+		t.Fatalf("inside the max-age: enqueued %v, %d fetches", got, fd.requests())
+	}
+	// Naming it again (every reconcile does) neither refetches nor wakes the loop.
+	dt.p.Name(named(origin, "shop/metered"))
+	select {
+	case <-dt.p.kick:
+		t.Fatal("an origin already held woke the loop")
+	default:
 	}
 
 	// A failed refresh keeps the keys in force, reports the failure, and retries in a minute.
 	fd.set(http.StatusInternalServerError)
-	if got := pt.step(6 * time.Minute); len(got) == 0 {
+	if got := dt.step(6 * time.Minute); len(got) == 0 {
 		t.Fatal("a failure enqueued nothing: the status would not say so")
 	}
-	st, _ = pt.p.Directory(origin)
+	st, _ = dt.p.Directory(origin)
 	if st.Directory == nil || len(st.Directory.Keys) != 1 || !strings.Contains(st.Err, "500") {
 		t.Fatalf("after a failure %+v", st)
 	}
-	pt.step(30 * time.Second)
+	dt.step(30 * time.Second)
 	if n := fd.requests(); n != 2 {
 		t.Fatalf("%d fetches; the retry is a minute after a failure", n)
 	}
 
 	// A redirect is a failure, not followed.
 	fd.set(http.StatusFound)
-	pt.step(2 * time.Minute)
-	if st, _ = pt.p.Directory(origin); !strings.Contains(st.Err, "302") || st.Directory == nil {
+	dt.step(2 * time.Minute)
+	if st, _ = dt.p.Directory(origin); !strings.Contains(st.Err, "302") || st.Directory == nil {
 		t.Fatalf("after a redirect %+v", st)
 	}
 
 	// Back: fresh keys, no error.
 	fd.set(0)
-	pt.step(5 * time.Minute)
-	if st, _ = pt.p.Directory(origin); st.Err != "" || st.Directory == nil {
+	dt.step(5 * time.Minute)
+	if st, _ = dt.p.Directory(origin); st.Err != "" || st.Directory == nil {
 		t.Fatalf("recovered %+v", st)
 	}
 
-	// The policy stops naming the origin: its directory is dropped.
-	fp.set(docVersion(t, 3), 0)
-	pt.step(time.Hour)
-	if _, ok := pt.p.Directory(origin); ok {
+	// No policy names the origin any more: its directory is dropped.
+	dt.p.Name(map[string][]client.ObjectKey{})
+	dt.step(time.Hour)
+	if _, ok := dt.p.Directory(origin); ok {
 		t.Fatal("an origin no policy names is still held")
+	}
+	if n := fd.requests(); n != 4 {
+		t.Fatalf("%d fetches in all, want 4: none for an origin that is no longer named", n)
 	}
 }
 
-func TestSeedDirectory(t *testing.T) {
-	fp := newFakePlatform(t)
-	pt := newPollerTest(t, fp, platformPolicy("shop", "metered", "radius-platform"))
+// A directory larger than the cap, or one that is not a directory, is a failed fetch.
+func TestDirectoriesRefusesBadDirectories(t *testing.T) {
+	fd := newFakeDirectory(t)
+	dt := newDirTest(t, fd.client())
+	dt.p.Name(named(fd.URL, "shop/metered"))
+	for what, body := range map[string]string{
+		"too large": `{"keys":[],"pad":"` + strings.Repeat("x", directoryMaxBytes) + `"}`,
+		"not JSON":  `<html>`,
+	} {
+		fd.mu.Lock()
+		fd.body = body
+		fd.mu.Unlock()
+		dt.step(time.Hour)
+		if st, _ := dt.p.Directory(fd.URL); st.Err == "" || st.Directory != nil {
+			t.Errorf("%s: %+v", what, st)
+		}
+	}
+}
+
+func TestDirectoriesSeed(t *testing.T) {
+	dt := newDirTest(t, nil)
 	dir := &webbotauth.Directory{Keys: []webbotauth.Key{{Thumbprint: dirKeyThumb, X: dirKeyX}}}
 
-	pt.p.SeedDirectory("https://agent.example", dir)
-	if _, ok := pt.p.Directory("https://agent.example"); ok {
-		t.Fatal("seeded an origin no loaded policy names")
+	dt.p.Seed("https://agent.example", dir)
+	if _, ok := dt.p.Directory("https://agent.example"); ok {
+		t.Fatal("seeded an origin no policy names")
 	}
-	pt.p.Seed(testProject, agentDoc(t, 2, "https://agent.example"))
-	pt.p.SeedDirectory("https://agent.example", dir)
-	if st, ok := pt.p.Directory("https://agent.example"); !ok || st.Directory != dir {
+	dt.p.Name(named("https://agent.example", "shop/metered"))
+	dt.p.Seed("https://agent.example", dir)
+	if st, ok := dt.p.Directory("https://agent.example"); !ok || st.Directory != dir {
 		t.Fatalf("seed not taken: %+v %v", st, ok)
 	}
-	pt.p.SeedDirectory("https://agent.example", &webbotauth.Directory{Keys: []webbotauth.Key{{X: "other"}}})
-	if st, _ := pt.p.Directory("https://agent.example"); st.Directory != dir {
+	dt.p.Seed("https://agent.example", &webbotauth.Directory{Keys: []webbotauth.Key{{X: "other"}}})
+	if st, _ := dt.p.Directory("https://agent.example"); st.Directory != dir {
 		t.Fatal("a seed replaced keys already held")
 	}
 }
@@ -228,44 +284,5 @@ func TestRefusePrivate(t *testing.T) {
 		if err := refusePrivate("tcp", addr, nil); (err != nil) != refused {
 			t.Errorf("refusePrivate(%s) = %v, want refused %v", addr, err, refused)
 		}
-	}
-}
-
-func TestSignatureOrigins(t *testing.T) {
-	pol, err := compiled.Parse(agentDoc(t, 2, "https://agent.example", "https://Agent.example:443/", "http://plain.example"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := signatureOrigins(pol); len(got) != 1 || got[0] != "https://agent.example" {
-		t.Fatalf("origins %v", got)
-	}
-	// The evaluator compares a rule's origin as written, so the two that are not in the form
-	// a verified agent is reported in are called out.
-	w := warnings(pol)
-	if len(w) != 1 || !strings.Contains(w[0], `"https://Agent.example:443/"`) || !strings.Contains(w[0], `"http://plain.example"`) ||
-		strings.Contains(w[0], `"https://agent.example"`) {
-		t.Errorf("warnings %q", w)
-	}
-}
-
-// A policy has at most pricing.MaxSignatureOrigins origins fetched; the rest are named in a
-// warning, since their rules never match.
-func TestSignatureOriginsCapped(t *testing.T) {
-	var origins []string
-	for i := range pricing.MaxSignatureOrigins + 2 {
-		origins = append(origins, fmt.Sprintf("https://agent%d.example", i))
-	}
-	pol, err := compiled.Parse(agentDoc(t, 2, origins...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := signatureOrigins(pol)
-	if len(got) != pricing.MaxSignatureOrigins || got[0] != origins[0] {
-		t.Fatalf("%d origins, first %q", len(got), got[0])
-	}
-	w := warnings(pol)
-	if len(w) != 1 || !strings.Contains(w[0], origins[pricing.MaxSignatureOrigins]) || !strings.Contains(w[0], origins[pricing.MaxSignatureOrigins+1]) ||
-		strings.Contains(w[0], origins[0]+",") {
-		t.Errorf("warnings %q", w)
 	}
 }

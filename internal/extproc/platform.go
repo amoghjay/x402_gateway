@@ -49,7 +49,7 @@ func (s *Server) WithCounters(c *counter.Store) *Server {
 
 // platformRequest decides a request on a platform route.
 func (s *Server) platformRequest(ctx context.Context, req *extprocv3.ProcessingRequest, h map[string]string, st *request, key string, table *pricing.Prices, pr pricing.PlatformRoute) *extprocv3.ProcessingResponse {
-	st.log = st.log.With("project", pr.Project)
+	st.log = st.log.With("policy", pr.Project)
 	pol := table.Policy(pr.Project)
 	if pol == nil {
 		// Never loaded: the controller has not fetched it yet, or it never validated.

@@ -93,14 +93,6 @@ func validate(pp *v1alpha1.PaymentPolicy, networks []chain.Profile) error {
 	return err
 }
 
-// noPolicy is the table's spelling of a platform policy's noPolicy: deny unless it says Allow.
-func noPolicy(p *v1alpha1.Platform) string {
-	if p.NoPolicy == "Allow" {
-		return "allow"
-	}
-	return "deny"
-}
-
 // tableJSON is the price table: the accepted routes priced, and the routes whose policy
 // is invalid blocked. Validated as the filter would; any error refuses it.
 func tableJSON(routes map[string]pricing.Route, blocked map[string]string, platform map[string]pricing.PlatformRoute, keys pricing.KeyStyle, networks []chain.Profile) ([]byte, error) {
@@ -111,7 +103,7 @@ func tableJSON(routes map[string]pricing.Route, blocked map[string]string, platf
 		blocked = nil // omitted: a filter from before blocked routes still reads the table
 	}
 	if len(platform) == 0 {
-		platform = nil // omitted: a filter from before platform routes still reads the table
+		platform = nil // omitted when no route has rules
 	}
 	data, err := json.MarshalIndent(pricing.Table{SchemaVersion: pricing.SchemaVersion, Routes: routes, Blocked: blocked, Platform: platform}, "", "  ")
 	if err != nil {
@@ -164,10 +156,10 @@ func desiredEEP(pp *v1alpha1.PaymentPolicy, filter Backend) *unstructured.Unstru
 }
 
 // requestAttributes are the Envoy attributes the filter reads: the route's name, always, and
-// for a platform route the downstream peer's address, which a compiled policy's
-// client_ip: remote_addr means.
+// for a rules policy the downstream peer's address, which is the client's address unless
+// spec.clientIP names a header.
 func requestAttributes(pp *v1alpha1.PaymentPolicy) []any {
-	if pp.Spec.Platform != nil {
+	if len(pp.Spec.Rules) > 0 {
 		return []any{"xds.route_name", "source.address"}
 	}
 	return []any{"xds.route_name"}
@@ -211,9 +203,9 @@ func desiredGrant(filter Backend, name string, from []string) *unstructured.Unst
 	return u
 }
 
-// desiredConfigMap is the price table as the filter watches it, with each named Radius
-// Platform project's compiled policy beside it. Applied with Server-Side Apply, a document
-// key the controller no longer sets (no policy names the project) is removed.
+// desiredConfigMap is the price table as the filter watches it, with each rules policy's
+// document and the signature agents' keys beside it. Applied with Server-Side Apply, a
+// document key the controller no longer sets (its policy is gone) is removed.
 func desiredConfigMap(namespace, name string, table []byte, docs map[string]string) *unstructured.Unstructured {
 	data := map[string]any{pricing.ConfigMapKey: string(table)}
 	for k, v := range docs {
@@ -251,8 +243,8 @@ func eepAccepted(u *unstructured.Unstructured) (status metav1.ConditionStatus, r
 
 // describe is the Accepted=True message: what the route now costs.
 func describe(pp *v1alpha1.PaymentPolicy) string {
-	if p := pp.Spec.Platform; p != nil {
-		return fmt.Sprintf("%s follows the compiled policy of Radius Platform project %s (organization %s)", routeKey(pp), p.ProjectID, p.OrganizationID)
+	if n := len(pp.Spec.Rules); n > 0 {
+		return fmt.Sprintf("%s decided by %d rules on %s, paid to %s", routeKey(pp), n, pp.Spec.Network, pp.Spec.PayTo)
 	}
 	return fmt.Sprintf("%s priced at %s atomic units on %s, paid to %s", routeKey(pp), pp.Spec.Price, pp.Spec.Network, pp.Spec.PayTo)
 }

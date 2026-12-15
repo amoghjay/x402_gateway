@@ -98,7 +98,7 @@ func main() {
 	flag.DurationVar(&c.delay, "delay", 0, "drills only: hold each request this long before answering")
 	flag.StringVar(&c.namespace, "prices-namespace", os.Getenv("POD_NAMESPACE"), "namespace of the price-table ConfigMap (default $POD_NAMESPACE)")
 	flag.StringVar(&c.configMap, "prices-configmap", "x402-prices", "name of the price-table ConfigMap")
-	flag.StringVar(&c.pricesDir, "prices-dir", "", "standalone: read the price table from this directory (prices.json, and agents.json and policy-<project>.json for Radius Platform routes) instead of a ConfigMap; no Kubernetes is used")
+	flag.StringVar(&c.pricesDir, "prices-dir", "", "standalone: read the price table from this directory (prices.json, and for routes decided by policy rules, policy-<id>.json and agents.json) instead of a ConfigMap; no Kubernetes is used")
 	flag.DurationVar(&c.pricesPoll, "prices-poll", pricing.DefaultDirPoll, "standalone: how often -prices-dir is read; SIGHUP reads it at once")
 	flag.StringVar(&c.routeKeys, "route-keys", "", "how Envoy route names map to table keys: httproute (Envoy Gateway's names) or name (the route name itself); default httproute with the ConfigMap, name with -prices-dir")
 	flag.StringVar(&c.routeFrom, "route-from", "xds", "where a request's route is read from: xds (Envoy's xds.route_name attribute), metadata (the string field \"route\" in the ext_proc metadata_context, set by the proxy), or host (the request's host, lower-cased, without the port; only where the proxy routes by host too, since the client sets it). metadata and host need -prices-dir; host refuses unpriced routes")
@@ -108,7 +108,7 @@ func main() {
 	flag.StringVar(&c.rpcURL, "rpc-url", os.Getenv("X402_RPC_URL"), "JSON-RPC URL for balance reads (default $X402_RPC_URL, then the network's public endpoint); a keyed URL is a secret and is never logged")
 	flag.StringVar(&c.facilitatorURL, "facilitator-url", os.Getenv("X402_FACILITATOR_URL"), "x402 facilitator base URL for Sync routes (default $X402_FACILITATOR_URL, then the network's); with several networks, name=URL pairs separated by commas, e.g. base-sepolia=http://f:8080")
 	flag.DurationVar(&c.settleTimeout, "settle-timeout", extproc.DefaultSettleTimeout, "Sync routes: how long a response is held for the facilitator's /settle; with the chain reads it must stay under the route's Envoy messageTimeout")
-	flag.BoolVar(&c.facilitatorVerify, "facilitator-verify", true, "Sync routes: also ask the facilitator's /verify on the request (the gate standard requires it; one facilitator round trip before the backend is called)")
+	flag.BoolVar(&c.facilitatorVerify, "facilitator-verify", true, "Sync routes: also ask the facilitator's /verify on the request (one facilitator round trip before the backend is called)")
 	flag.DurationVar(&c.verifyTimeout, "verify-timeout", extproc.DefaultVerifyTimeout, "Sync routes: limit for the facilitator's /verify on the request")
 	flag.DurationVar(&c.deadline, "deadline", extproc.DefaultDeadline, "request-phase budget; past it a valid payer gets 503 + Retry-After, not a charge")
 	flag.DurationVar(&c.fresh, "balance-fresh", balance.DefaultFresh, "a cached balance younger than this is served as is")
@@ -220,15 +220,15 @@ func run(log *slog.Logger, c config) error {
 			Deadline:     c.deadline,
 			Facilitators: facs, RPCs: rpcs, SettleTimeout: c.settleTimeout,
 			FacilitatorVerify: c.facilitatorVerify, VerifyTimeout: c.verifyTimeout,
-			// Facilitators that Radius Platform payment options name, by URL.
+			// Facilitators that a policy document's payment options name, by URL.
 			FacilitatorHTTP: facilitatorHTTP,
 		})
-		// Radius Platform rules' rate limits and free quotas: one shared count in Redis.
+		// Policy rules' rate limits and free quotas: one shared count in Redis.
 		server.WithCounters(counter.New(redisClient))
 	} else {
-		log.Warn("payments are off (-redis is empty): every priced request gets the 402, and platform rules' counters read as failed")
+		log.Warn("payments are off (-redis is empty): every priced request gets the 402, and policy rules' counters read as failed")
 	}
-	log.Info("Radius Platform compiled policies accepted", "schemas", policy.Schemas)
+	log.Info("policy documents accepted", "schemas", policy.Schemas)
 
 	srv := grpc.NewServer(serverOptions...)
 	extprocv3.RegisterExternalProcessorServer(srv, server)

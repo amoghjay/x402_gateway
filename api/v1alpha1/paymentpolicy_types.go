@@ -19,33 +19,33 @@ const (
 	ReasonConflicted     = gatewayv1.PolicyReasonConflicted
 )
 
-// The Synced condition: whether a platform policy's compiled policy is current. Only
-// policies with spec.platform carry it.
+// The Compiled condition: whether a rules policy's rules were compiled into the policy
+// document the filter enforces. Only policies with spec.rules carry it. Its message also
+// says, for each signature agent the rules name, how many keys the controller holds.
 const (
-	ConditionSynced = "Synced"
+	ConditionCompiled = "Compiled"
 
-	ReasonSynced      = "Synced"      // the latest version is loaded
-	ReasonPending     = "Pending"     // no fetch has finished yet
-	ReasonFetchFailed = "FetchFailed" // the last fetch failed; the loaded version, if any, stays in force
-	ReasonRefused     = "Refused"     // the Platform served a document this gate will not enforce
+	ReasonCompiled       = "Compiled" // the document for this generation is written
+	ReasonCompileInvalid = "Invalid"  // the rules cannot be compiled; the route answers 503
 )
 
 // PaymentPolicySpec says what one HTTPRoute costs. It states intent only: the price and
 // who is paid. Everything Envoy needs (timeouts, failOpen, the filter address) is the
 // controller's, so an app team cannot weaken enforcement by editing its own policy.
 //
-// A policy either prices the route itself (network, price, payTo) or hands it to a Radius
-// Platform project (platform), whose compiled policy then decides each request by method
-// and path: free, denied, rate limited, or paid in any of the project's payment options.
+// A policy has one of two forms. The simple form (network, price, payTo) charges every
+// request on the route the same price. The rules form (network, payTo, rules) decides each
+// request by method and path: allowed, denied, rate limited, free up to a quota, or charged
+// the rule's own price. The first rule that matches decides.
 //
 // Validation here is the schema's (pattern, enum, bounds): it is checked by the API
 // server before the controller ever sees the object, so `kubectl apply` reports a
-// mistake at once. The same rules run again in internal/pricing when the controller
-// projects the policy into the price table, so the filter can never load a table the
-// schema would have refused.
+// mistake at once. The same rules run again in the controller when it projects the policy
+// into the price table, so the filter can never load a table the schema would have refused.
 //
-// +kubebuilder:validation:XValidation:rule="has(self.platform) ? !(has(self.network) || has(self.price) || has(self.payTo)) : (has(self.network) && has(self.price) && has(self.payTo))",message="set either platform, or all of network, price and payTo"
-// +kubebuilder:validation:XValidation:rule="!has(self.platform) || !has(self.captureMode) || self.captureMode == 'Sync'",message="a platform policy always settles before releasing the response: captureMode must be Sync"
+// +kubebuilder:validation:XValidation:rule="has(self.price) != has(self.rules)",message="set either price (every request costs it) or rules, not both"
+// +kubebuilder:validation:XValidation:rule="!has(self.rules) || !has(self.captureMode) || self.captureMode == 'Sync'",message="a rules policy always settles before releasing the response: captureMode must be Sync"
+// +kubebuilder:validation:XValidation:rule="has(self.rules) || (!has(self.unmatched) && !has(self.clientIP))",message="unmatched and clientIP apply only with rules"
 type PaymentPolicySpec struct {
 	// The HTTPRoute, in this namespace, that this policy prices. Immutable: to price a
 	// different route, create another policy.
@@ -57,10 +57,10 @@ type PaymentPolicySpec struct {
 	// from this name, so a policy never carries addresses that could be mistyped. Only the
 	// networks the filter was started with (-networks).
 	// +kubebuilder:validation:Enum=base-sepolia
-	// +optional
-	Network string `json:"network,omitempty"`
+	Network string `json:"network"`
 
-	// Price per request in atomic units of the network's token (USDC has 6 decimals):
+	// The simple form: the price of every request on the route. Not set with rules, where
+	// each charging rule has its own. Price per request in atomic units of the network's token (USDC has 6 decimals):
 	// "1000" is 0.001 USDC. A decimal string, so "0.001" is refused as a unit mistake, not
 	// read as a small price. At most 15 digits: the filter's Redis arithmetic is exact
 	// below 2^53.
@@ -71,15 +71,30 @@ type PaymentPolicySpec struct {
 
 	// The address that receives every payment for this route.
 	// +kubebuilder:validation:Pattern=`^0x[0-9a-fA-F]{40}$`
-	// +optional
-	PayTo string `json:"payTo,omitempty"`
+	PayTo string `json:"payTo"`
 
-	// A Radius Platform project whose compiled policy governs the route, instead of
-	// network, price and payTo. The controller polls the project and the filter enforces
-	// its rules. assetTransferMethod, maxTimeoutSeconds, description, mimeType and help do
-	// not apply: the document carries its own.
+	// The rules form: an ordered list where the first rule whose match holds decides the
+	// request. The controller compiles the rules into a policy document and the filter
+	// enforces it. Rule names are unique within the policy. With rules, maxTimeoutSeconds,
+	// description, mimeType and help do not apply: a charge is offered with a 60 second
+	// window and the rule's own description.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=name
 	// +optional
-	Platform *Platform `json:"platform,omitempty"`
+	Rules []Rule `json:"rules,omitempty"`
+
+	// What a request that no rule matches gets: Allow (served free) or Deny (403
+	// no_matching_rule). Deny when unset. Only with rules.
+	// +kubebuilder:validation:Enum=Allow;Deny
+	// +optional
+	Unmatched string `json:"unmatched,omitempty"`
+
+	// Where a client's address comes from, for ipIn matches and per-IP limits. Unset, it is
+	// the address of the connection Envoy accepted. Only with rules.
+	// +optional
+	ClientIP *ClientIP `json:"clientIP,omitempty"`
 
 	// How the buyer authorizes the transfer. Only EIP-3009 is built (no approve
 	// transaction, no gas for the buyer); Permit2 is a backlog item.
@@ -98,7 +113,9 @@ type PaymentPolicySpec struct {
 
 	// What the filter answers when one of its own dependencies (Redis, the RPC) is down.
 	// Closed refuses with a 503; Open (backlog) would serve unpaid. Never Envoy's failOpen,
-	// which stays false: a hung filter is always a 504.
+	// which stays false: a hung filter is always a 504. For a rule's rate limit or free
+	// quota, Closed means a count that cannot be read is taken as over the limit: a rate
+	// limit answers 429 and a free quota charges.
 	// +kubebuilder:validation:Enum=Closed
 	// +kubebuilder:default=Closed
 	// +optional
@@ -149,45 +166,141 @@ type TargetRef struct {
 	Name string `json:"name"`
 }
 
-// Platform names a Radius Platform project and how to read its compiled policy.
-type Platform struct {
-	// The organization the project belongs to.
+// ClientIP names where the client's address is read from.
+type ClientIP struct {
+	// A request header a trusted proxy in front of Envoy sets, such as x-forwarded-for; its
+	// first entry is the client. Name one only if every request passes that proxy: a client
+	// that can set the header itself picks its own address. A request without the header has
+	// no address: ipIn rules do not match it, and per-IP limits count it with every other
+	// such request.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]+$`
-	// +kubebuilder:validation:MaxLength=128
-	OrganizationID string `json:"organizationId"`
-
-	// The project, a UUID.
-	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
-	ProjectID string `json:"projectId"`
-
-	// The Secret holding the API key, in the controller's namespace (x402-system), never
-	// the policy's: an app team names a credential the platform team put there and cannot
-	// read it. The controller reads only Secrets labelled x402.dev/platform-credentials:
-	// "true", so a policy cannot have some other Secret sent to the Platform. A connector
-	// key from the project's Gate page is enough. Which Platform API is called is the
-	// controller's configuration (-platform-api-url), not the policy's, for the same reason.
-	CredentialsSecretRef SecretKeyRef `json:"credentialsSecretRef"`
-
-	// What the route answers while no compiled policy has ever been loaded for the project:
-	// Deny (503 policy_unavailable) or Allow (served free). Once one is loaded, a failed
-	// fetch keeps it in force and this no longer applies.
-	// +kubebuilder:validation:Enum=Allow;Deny
-	// +kubebuilder:default=Deny
-	// +optional
-	NoPolicy string `json:"noPolicy,omitempty"`
+	// +kubebuilder:validation:MaxLength=64
+	Header string `json:"header"`
 }
 
-// SecretKeyRef is one key of a Secret.
-type SecretKeyRef struct {
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
+// Rule is one entry of spec.rules.
+//
+// +kubebuilder:validation:XValidation:rule="(self.action == 'Charge') == has(self.price)",message="price is set exactly when action is Charge"
+// +kubebuilder:validation:XValidation:rule="!has(self.deny) || self.action == 'Deny'",message="deny applies only when action is Deny"
+// +kubebuilder:validation:XValidation:rule="!has(self.description) || self.action == 'Charge'",message="description applies only when action is Charge"
+type Rule struct {
+	// The rule's name, unique in the policy. It is the rule id in the filter's logs, and
+	// the rule's counters are kept under it: renaming a rule starts its rate limit and free
+	// quota from zero.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
 	Name string `json:"name"`
 
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:default=apiKey
+	// Which requests the rule is for. Every field set must hold.
+	Match RuleMatch `json:"match"`
+
+	// At most this many requests per window reach the rule's action; the rest answer 429
+	// rate_limited with Retry-After. Counted before freeQuota.
 	// +optional
-	Key string `json:"key,omitempty"`
+	RateLimit *RuleLimit `json:"rateLimit,omitempty"`
+
+	// This many requests per window are served free; after that the rule's action applies.
+	// +optional
+	FreeQuota *RuleLimit `json:"freeQuota,omitempty"`
+
+	// What the rule does with a request it matches: Allow serves it free, Deny refuses it,
+	// Charge requires a payment of price.
+	// +kubebuilder:validation:Enum=Allow;Deny;Charge
+	Action string `json:"action"`
+
+	// How a Deny rule refuses. Unset, it answers 403 {"code":"denied"}.
+	// +optional
+	Deny *RuleDeny `json:"deny,omitempty"`
+
+	// A Charge rule's price per request, in atomic units of the network's token, as
+	// spec.price: "1000" is 0.001 USDC. Required when action is Charge, refused otherwise.
+	// +kubebuilder:validation:Pattern=`^[0-9]+$`
+	// +kubebuilder:validation:MaxLength=15
+	// +optional
+	Price string `json:"price,omitempty"`
+
+	// Shown to buyers in a Charge rule's 402 as the resource description.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Description string `json:"description,omitempty"`
+}
+
+// RuleMatch says which requests a rule is for.
+type RuleMatch struct {
+	// The path, compared segment by segment with the path Envoy routed on (normalized, no
+	// query string): a literal segment matches itself, `:name` matches any one segment, and
+	// a final `*` matches the rest of the path, including nothing. "/items/:id" matches
+	// /items/42 and not /items/42/reviews; "/items/*" matches both and /items. "/*" matches
+	// every path.
+	// +kubebuilder:validation:Pattern=`^/[^\s?#]*$`
+	// +kubebuilder:validation:MaxLength=512
+	Path string `json:"path"`
+
+	// The methods the rule is for; any method when empty. A request with a method that
+	// cannot be listed here (HEAD, OPTIONS) never matches a rule that lists methods.
+	// +kubebuilder:validation:MaxItems=5
+	// +kubebuilder:validation:items:Enum=GET;POST;PUT;PATCH;DELETE
+	// +listType=set
+	// +optional
+	Methods []string `json:"methods,omitempty"`
+
+	// Address ranges (CIDR, IPv4 or IPv6) the client's address must be in.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MaxLength=49
+	// +kubebuilder:validation:XValidation:rule="self.all(c, isCIDR(c))",message="each ipIn entry must be a CIDR range such as 10.0.0.0/8"
+	// +listType=set
+	// +optional
+	IPIn []string `json:"ipIn,omitempty"`
+
+	// Origins of Web Bot Auth key directories, such as https://agent.example. The rule
+	// matches only a request signed (RFC 9421, Ed25519) by a key one of these origins
+	// publishes at /.well-known/http-message-signatures-directory. The controller fetches
+	// those directories; the filter verifies against them. Each is a plain https origin in
+	// lower case: no path, no default port. A policy may name 16 origins in all.
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:Pattern=`^https://[a-z0-9.-]+(:[0-9]{1,5})?$`
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=set
+	// +optional
+	SignatureAgents []string `json:"signatureAgents,omitempty"`
+}
+
+// RuleLimit is a number of requests per fixed window. The count is shared by every filter
+// replica.
+type RuleLimit struct {
+	// What is counted together: IP counts each client address on its own (an IPv6 client by
+	// its /64), Global counts every request to the rule in one counter, Agent counts each
+	// verified signature agent on its own and other requests by address.
+	// +kubebuilder:validation:Enum=IP;Global;Agent
+	Key string `json:"key"`
+
+	// Requests per window.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000000000
+	Quota int64 `json:"quota"`
+
+	// The window's length, in whole seconds, minutes or hours: 30s, 1m, 1h, 1h30m. One
+	// second to 31 days. Windows are fixed, aligned to the clock: a 1m window ends at the
+	// top of each minute.
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,5}h)?([0-9]{1,5}m)?([0-9]{1,7}s)?$`
+	// +kubebuilder:validation:MinLength=2
+	// +kubebuilder:validation:MaxLength=20
+	Window string `json:"window"`
+}
+
+// RuleDeny is how a Deny rule refuses a request.
+type RuleDeny struct {
+	// The HTTP status, 400 to 599. 403 when unset.
+	// +kubebuilder:validation:Minimum=400
+	// +kubebuilder:validation:Maximum=599
+	// +optional
+	Status int32 `json:"status,omitempty"`
+
+	// The value of "code" in the JSON body, for the client to act on. "denied" when unset.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]+$`
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Code string `json:"code,omitempty"`
 }
 
 // Help overrides the how-to-pay defaults of the route's network.
@@ -207,7 +320,8 @@ type Help struct {
 }
 
 // PaymentPolicy prices one HTTPRoute per request. Apply it and the route answers 402
-// until a buyer pays; delete it and the route is free again. The backend is never
+// until a buyer pays (or, with rules, as its rules decide); delete it and the route is free
+// again. The backend is never
 // changed or restarted.
 //
 // +kubebuilder:object:root=true
@@ -216,10 +330,9 @@ type Help struct {
 // +kubebuilder:printcolumn:name="Route",type=string,JSONPath=`.spec.targetRef.name`
 // +kubebuilder:printcolumn:name="Network",type=string,JSONPath=`.spec.network`
 // +kubebuilder:printcolumn:name="Price",type=string,JSONPath=`.spec.price`
-// +kubebuilder:printcolumn:name="Project",type=string,JSONPath=`.spec.platform.projectId`
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.ancestors[0].conditions[?(@.type=="Accepted")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.ancestors[0].conditions[?(@.type=="Accepted")].reason`,priority=1
-// +kubebuilder:printcolumn:name="Synced",type=string,JSONPath=`.status.ancestors[0].conditions[?(@.type=="Synced")].status`,priority=1
+// +kubebuilder:printcolumn:name="Compiled",type=string,JSONPath=`.status.ancestors[0].conditions[?(@.type=="Compiled")].status`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type PaymentPolicy struct {
 	metav1.TypeMeta   `json:",inline"`

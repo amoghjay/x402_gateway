@@ -8,8 +8,7 @@
 // would add one series per request.
 //
 // The controller does not serve this registry: controller-runtime already serves its own,
-// and the controller registers the two collectors it needs (BuildInfo, PlatformFetches)
-// there.
+// and the controller registers the one collector it needs (BuildInfo) there.
 package metrics
 
 import (
@@ -87,7 +86,7 @@ var (
 
 	priceRoutes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "x402_price_table_routes",
-		Help: "Routes in the price table in force, by kind: priced, platform, blocked (a broken policy; answers 503).",
+		Help: "Routes in the price table in force, by kind: priced, rules (decided by a policy document), blocked (a broken policy; answers 503).",
 	}, []string{"kind"})
 
 	priceLoaded = prometheus.NewGauge(prometheus.GaugeOpts{
@@ -104,12 +103,6 @@ var (
 		Name: "x402_settler_outcomes_total",
 		Help: "Settler outcomes: settlement jobs (Async) and held-payment records (Sync).",
 	}, []string{"network", "outcome"})
-
-	// PlatformFetches counts the controller's compiled-policy fetches from Radius Platform.
-	PlatformFetches = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "x402_platform_fetches_total",
-		Help: "Compiled-policy fetches from Radius Platform: new_version, unchanged, or error (the policy in force is kept).",
-	}, []string{"result"})
 )
 
 // Registry holds every gate metric plus the Go runtime and process collectors. The filter
@@ -163,9 +156,9 @@ func BalanceRead(source string) { balanceReads.WithLabelValues(source).Inc() }
 func ReleaseFailed() { releaseFailures.Inc() }
 
 // PriceTable records the table now in force.
-func PriceTable(priced, platform, blocked int, at time.Time) {
+func PriceTable(priced, rules, blocked int, at time.Time) {
 	priceRoutes.WithLabelValues("priced").Set(float64(priced))
-	priceRoutes.WithLabelValues("platform").Set(float64(platform))
+	priceRoutes.WithLabelValues("rules").Set(float64(rules))
 	priceRoutes.WithLabelValues("blocked").Set(float64(blocked))
 	priceLoaded.Set(float64(at.UnixNano()) / 1e9)
 }

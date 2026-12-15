@@ -44,13 +44,39 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A route decided by policy rules: the table names the document, and the document (the
+	// controller's golden output for the demo policy) is beside it.
+	const docID = "5f0c8a52-6c1e-4b7d-9a3e-2d1f4b6c8e90"
+	rulesTable := `{"schemaVersion":1,"routes":{},"platform":{"rules":{"project":"` + docID + `","noPolicy":"deny"}}}`
+	doc, err := os.ReadFile("../../internal/controller/testdata/demo-rules.policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, noDoc := filepath.Join(dir, "rules"), filepath.Join(dir, "nodoc")
+	for d, files := range map[string]map[string]string{
+		rules: {"prices.json": rulesTable, "policy-" + docID + ".json": string(doc)},
+		noDoc: {"prices.json": rulesTable},
+	} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(d, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	for _, c := range []struct {
 		args []string
 		code int
 		out  string
 	}{
+		{[]string{rules}, 0, "rules     rules: policy document " + docID + ", version 3, 5 rules"},
+		{[]string{rules}, 0, "ok: 0 priced, 1 rules"},
+		{[]string{noDoc}, 1, "NO POLICY rules: no loadable policy-" + docID + ".json beside the table"},
 		{[]string{good}, 0, "priced    weather: 0.001 USDC on base-sepolia (eip155:84532)"},
-		{[]string{filepath.Join(good, "prices.json")}, 0, "ok: 1 priced, 0 platform"},
+		{[]string{filepath.Join(good, "prices.json")}, 0, "ok: 1 priced, 0 rules"},
 		{[]string{blocked}, 1, "BLOCKED   weather"},
 		{[]string{broken}, 1, "unreadable"},
 		{[]string{filepath.Join(dir, "missing")}, 1, "unreadable"},

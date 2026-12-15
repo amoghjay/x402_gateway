@@ -26,9 +26,6 @@ spec:
     - jsonPath: .spec.price
       name: Price
       type: string
-    - jsonPath: .spec.platform.projectId
-      name: Project
-      type: string
     - jsonPath: .status.ancestors[0].conditions[?(@.type=="Accepted")].status
       name: Accepted
       type: string
@@ -36,8 +33,8 @@ spec:
       name: Reason
       priority: 1
       type: string
-    - jsonPath: .status.ancestors[0].conditions[?(@.type=="Synced")].status
-      name: Synced
+    - jsonPath: .status.ancestors[0].conditions[?(@.type=="Compiled")].status
+      name: Compiled
       priority: 1
       type: string
     - jsonPath: .metadata.creationTimestamp
@@ -48,7 +45,8 @@ spec:
       openAPIV3Schema:
         description: |-
           PaymentPolicy prices one HTTPRoute per request. Apply it and the route answers 402
-          until a buyer pays; delete it and the route is free again. The backend is never
+          until a buyer pays (or, with rules, as its rules decide); delete it and the route is free
+          again. The backend is never
           changed or restarted.
         properties:
           apiVersion:
@@ -74,15 +72,15 @@ spec:
               who is paid. Everything Envoy needs (timeouts, failOpen, the filter address) is the
               controller's, so an app team cannot weaken enforcement by editing its own policy.
 
-              A policy either prices the route itself (network, price, payTo) or hands it to a Radius
-              Platform project (platform), whose compiled policy then decides each request by method
-              and path: free, denied, rate limited, or paid in any of the project's payment options.
+              A policy has one of two forms. The simple form (network, price, payTo) charges every
+              request on the route the same price. The rules form (network, payTo, rules) decides each
+              request by method and path: allowed, denied, rate limited, free up to a quota, or charged
+              the rule's own price. The first rule that matches decides.
 
               Validation here is the schema's (pattern, enum, bounds): it is checked by the API
               server before the controller ever sees the object, so `kubectl apply` reports a
-              mistake at once. The same rules run again in internal/pricing when the controller
-              projects the policy into the price table, so the filter can never load a table the
-              schema would have refused.
+              mistake at once. The same rules run again in the controller when it projects the policy
+              into the price table, so the filter can never load a table the schema would have refused.
             properties:
               assetTransferMethod:
                 default: eip3009
@@ -105,6 +103,24 @@ spec:
                 - Async
                 - Sync
                 type: string
+              clientIP:
+                description: |-
+                  Where a client's address comes from, for ipIn matches and per-IP limits. Unset, it is
+                  the address of the connection Envoy accepted. Only with rules.
+                properties:
+                  header:
+                    description: |-
+                      A request header a trusted proxy in front of Envoy sets, such as x-forwarded-for; its
+                      first entry is the client. Name one only if every request passes that proxy: a client
+                      that can set the header itself picks its own address. A request without the header has
+                      no address: ipIn rules do not match it, and per-IP limits count it with every other
+                      such request.
+                    maxLength: 64
+                    pattern: ^[A-Za-z0-9_-]+$
+                    type: string
+                required:
+                - header
+                type: object
               description:
                 description: Shown to buyers in the 402 as the resource description.
                 maxLength: 256
@@ -114,7 +130,9 @@ spec:
                 description: |-
                   What the filter answers when one of its own dependencies (Redis, the RPC) is down.
                   Closed refuses with a 503; Open (backlog) would serve unpaid. Never Envoy's failOpen,
-                  which stays false: a hung filter is always a 504.
+                  which stays false: a hung filter is always a 504. For a rule's rate limit or free
+                  quota, Closed means a count that cannot be read is taken as over the limit: a rate
+                  limit answers 429 and a free quota charges.
                 enum:
                 - Closed
                 type: string
@@ -161,67 +179,218 @@ spec:
                 description: The address that receives every payment for this route.
                 pattern: ^0x[0-9a-fA-F]{40}$
                 type: string
-              platform:
-                description: |-
-                  A Radius Platform project whose compiled policy governs the route, instead of
-                  network, price and payTo. The controller polls the project and the filter enforces
-                  its rules. assetTransferMethod, maxTimeoutSeconds, description, mimeType and help do
-                  not apply: the document carries its own.
-                properties:
-                  credentialsSecretRef:
-                    description: |-
-                      The Secret holding the API key, in the controller's namespace (x402-system), never
-                      the policy's: an app team names a credential the platform team put there and cannot
-                      read it. The controller reads only Secrets labelled x402.dev/platform-credentials:
-                      "true", so a policy cannot have some other Secret sent to the Platform. A connector
-                      key from the project's Gate page is enough. Which Platform API is called is the
-                      controller's configuration (-platform-api-url), not the policy's, for the same reason.
-                    properties:
-                      key:
-                        default: apiKey
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                      name:
-                        maxLength: 253
-                        minLength: 1
-                        type: string
-                    required:
-                    - name
-                    type: object
-                  noPolicy:
-                    default: Deny
-                    description: |-
-                      What the route answers while no compiled policy has ever been loaded for the project:
-                      Deny (503 policy_unavailable) or Allow (served free). Once one is loaded, a failed
-                      fetch keeps it in force and this no longer applies.
-                    enum:
-                    - Allow
-                    - Deny
-                    type: string
-                  organizationId:
-                    description: The organization the project belongs to.
-                    maxLength: 128
-                    pattern: ^[A-Za-z0-9_-]+$
-                    type: string
-                  projectId:
-                    description: The project, a UUID.
-                    pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
-                    type: string
-                required:
-                - credentialsSecretRef
-                - organizationId
-                - projectId
-                type: object
               price:
                 description: |-
-                  Price per request in atomic units of the network's token (USDC has 6 decimals):
+                  The simple form: the price of every request on the route. Not set with rules, where
+                  each charging rule has its own. Price per request in atomic units of the network's token (USDC has 6 decimals):
                   "1000" is 0.001 USDC. A decimal string, so "0.001" is refused as a unit mistake, not
                   read as a small price. At most 15 digits: the filter's Redis arithmetic is exact
                   below 2^53.
                 maxLength: 15
                 pattern: ^[0-9]+$
                 type: string
+              rules:
+                description: |-
+                  The rules form: an ordered list where the first rule whose match holds decides the
+                  request. The controller compiles the rules into a policy document and the filter
+                  enforces it. Rule names are unique within the policy. With rules, maxTimeoutSeconds,
+                  description, mimeType and help do not apply: a charge is offered with a 60 second
+                  window and the rule's own description.
+                items:
+                  description: Rule is one entry of spec.rules.
+                  properties:
+                    action:
+                      description: |-
+                        What the rule does with a request it matches: Allow serves it free, Deny refuses it,
+                        Charge requires a payment of price.
+                      enum:
+                      - Allow
+                      - Deny
+                      - Charge
+                      type: string
+                    deny:
+                      description: How a Deny rule refuses. Unset, it answers 403
+                        {"code":"denied"}.
+                      properties:
+                        code:
+                          description: The value of "code" in the JSON body, for the
+                            client to act on. "denied" when unset.
+                          maxLength: 64
+                          pattern: ^[a-z0-9_]+$
+                          type: string
+                        status:
+                          description: The HTTP status, 400 to 599. 403 when unset.
+                          format: int32
+                          maximum: 599
+                          minimum: 400
+                          type: integer
+                      type: object
+                    description:
+                      description: Shown to buyers in a Charge rule's 402 as the resource
+                        description.
+                      maxLength: 256
+                      type: string
+                    freeQuota:
+                      description: This many requests per window are served free;
+                        after that the rule's action applies.
+                      properties:
+                        key:
+                          description: |-
+                            What is counted together: IP counts each client address on its own (an IPv6 client by
+                            its /64), Global counts every request to the rule in one counter, Agent counts each
+                            verified signature agent on its own and other requests by address.
+                          enum:
+                          - IP
+                          - Global
+                          - Agent
+                          type: string
+                        quota:
+                          description: Requests per window.
+                          format: int64
+                          maximum: 1000000000
+                          minimum: 1
+                          type: integer
+                        window:
+                          description: |-
+                            The window's length, in whole seconds, minutes or hours: 30s, 1m, 1h, 1h30m. One
+                            second to 31 days. Windows are fixed, aligned to the clock: a 1m window ends at the
+                            top of each minute.
+                          maxLength: 20
+                          minLength: 2
+                          pattern: ^([0-9]{1,5}h)?([0-9]{1,5}m)?([0-9]{1,7}s)?$
+                          type: string
+                      required:
+                      - key
+                      - quota
+                      - window
+                      type: object
+                    match:
+                      description: Which requests the rule is for. Every field set
+                        must hold.
+                      properties:
+                        ipIn:
+                          description: Address ranges (CIDR, IPv4 or IPv6) the client's
+                            address must be in.
+                          items:
+                            maxLength: 49
+                            type: string
+                          maxItems: 64
+                          type: array
+                          x-kubernetes-list-type: set
+                          x-kubernetes-validations:
+                          - message: each ipIn entry must be a CIDR range such as
+                              10.0.0.0/8
+                            rule: self.all(c, isCIDR(c))
+                        methods:
+                          description: |-
+                            The methods the rule is for; any method when empty. A request with a method that
+                            cannot be listed here (HEAD, OPTIONS) never matches a rule that lists methods.
+                          items:
+                            enum:
+                            - GET
+                            - POST
+                            - PUT
+                            - PATCH
+                            - DELETE
+                            type: string
+                          maxItems: 5
+                          type: array
+                          x-kubernetes-list-type: set
+                        path:
+                          description: |-
+                            The path, compared segment by segment with the path Envoy routed on (normalized, no
+                            query string): a literal segment matches itself, `:name` matches any one segment, and
+                            a final `*` matches the rest of the path, including nothing. "/items/:id" matches
+                            /items/42 and not /items/42/reviews; "/items/*" matches both and /items. "/*" matches
+                            every path.
+                          maxLength: 512
+                          pattern: ^/[^\s?#]*$
+                          type: string
+                        signatureAgents:
+                          description: |-
+                            Origins of Web Bot Auth key directories, such as https://agent.example. The rule
+                            matches only a request signed (RFC 9421, Ed25519) by a key one of these origins
+                            publishes at /.well-known/http-message-signatures-directory. The controller fetches
+                            those directories; the filter verifies against them. Each is a plain https origin in
+                            lower case: no path, no default port. A policy may name 16 origins in all.
+                          items:
+                            maxLength: 253
+                            pattern: ^https://[a-z0-9.-]+(:[0-9]{1,5})?$
+                            type: string
+                          maxItems: 16
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - path
+                      type: object
+                    name:
+                      description: |-
+                        The rule's name, unique in the policy. It is the rule id in the filter's logs, and
+                        the rule's counters are kept under it: renaming a rule starts its rate limit and free
+                        quota from zero.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$
+                      type: string
+                    price:
+                      description: |-
+                        A Charge rule's price per request, in atomic units of the network's token, as
+                        spec.price: "1000" is 0.001 USDC. Required when action is Charge, refused otherwise.
+                      maxLength: 15
+                      pattern: ^[0-9]+$
+                      type: string
+                    rateLimit:
+                      description: |-
+                        At most this many requests per window reach the rule's action; the rest answer 429
+                        rate_limited with Retry-After. Counted before freeQuota.
+                      properties:
+                        key:
+                          description: |-
+                            What is counted together: IP counts each client address on its own (an IPv6 client by
+                            its /64), Global counts every request to the rule in one counter, Agent counts each
+                            verified signature agent on its own and other requests by address.
+                          enum:
+                          - IP
+                          - Global
+                          - Agent
+                          type: string
+                        quota:
+                          description: Requests per window.
+                          format: int64
+                          maximum: 1000000000
+                          minimum: 1
+                          type: integer
+                        window:
+                          description: |-
+                            The window's length, in whole seconds, minutes or hours: 30s, 1m, 1h, 1h30m. One
+                            second to 31 days. Windows are fixed, aligned to the clock: a 1m window ends at the
+                            top of each minute.
+                          maxLength: 20
+                          minLength: 2
+                          pattern: ^([0-9]{1,5}h)?([0-9]{1,5}m)?([0-9]{1,7}s)?$
+                          type: string
+                      required:
+                      - key
+                      - quota
+                      - window
+                      type: object
+                  required:
+                  - action
+                  - match
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: price is set exactly when action is Charge
+                    rule: (self.action == 'Charge') == has(self.price)
+                  - message: deny applies only when action is Deny
+                    rule: '!has(self.deny) || self.action == ''Deny'''
+                  - message: description applies only when action is Charge
+                    rule: '!has(self.description) || self.action == ''Charge'''
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               targetRef:
                 description: |-
                   The HTTPRoute, in this namespace, that this policy prices. Immutable: to price a
@@ -247,17 +416,28 @@ spec:
                 x-kubernetes-validations:
                 - message: targetRef is immutable
                   rule: self == oldSelf
+              unmatched:
+                description: |-
+                  What a request that no rule matches gets: Allow (served free) or Deny (403
+                  no_matching_rule). Deny when unset. Only with rules.
+                enum:
+                - Allow
+                - Deny
+                type: string
             required:
+            - network
+            - payTo
             - targetRef
             type: object
             x-kubernetes-validations:
-            - message: set either platform, or all of network, price and payTo
-              rule: 'has(self.platform) ? !(has(self.network) || has(self.price) ||
-                has(self.payTo)) : (has(self.network) && has(self.price) && has(self.payTo))'
-            - message: 'a platform policy always settles before releasing the response:
+            - message: set either price (every request costs it) or rules, not both
+              rule: has(self.price) != has(self.rules)
+            - message: 'a rules policy always settles before releasing the response:
                 captureMode must be Sync'
-              rule: '!has(self.platform) || !has(self.captureMode) || self.captureMode
+              rule: '!has(self.rules) || !has(self.captureMode) || self.captureMode
                 == ''Sync'''
+            - message: unmatched and clientIP apply only with rules
+              rule: has(self.rules) || (!has(self.unmatched) && !has(self.clientIP))
           status:
             description: |-
               Status is the Gateway API policy status (GEP-713): one ancestor entry per
