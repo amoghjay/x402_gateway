@@ -90,21 +90,21 @@ func compileTo(file, dir, route, networks string, stdout io.Writer) error {
 		return err
 	}
 
-	// prices.json: the route under the table's policy section, everything else kept.
+	// prices.json: the route under the table's rules section, everything else kept.
 	table := map[string]json.RawMessage{"schemaVersion": json.RawMessage("1"), "routes": json.RawMessage("{}")}
 	if old, err := os.ReadFile(filepath.Join(dir, pricing.ConfigMapKey)); err == nil { //nolint:gosec // the operator's table directory
 		if err := json.Unmarshal(old, &table); err != nil {
 			return fmt.Errorf("%s: %w", pricing.ConfigMapKey, err)
 		}
 	}
-	section := map[string]pricing.PlatformRoute{}
-	if raw, ok := table["platform"]; ok {
+	section := map[string]pricing.RulesRoute{}
+	if raw, ok := table["rules"]; ok {
 		if err := json.Unmarshal(raw, &section); err != nil {
-			return fmt.Errorf("%s: platform: %w", pricing.ConfigMapKey, err)
+			return fmt.Errorf("%s: rules: %w", pricing.ConfigMapKey, err)
 		}
 	}
-	section[route] = pricing.PlatformRoute{Project: doc.ID, NoPolicy: "deny"}
-	if table["platform"], err = json.Marshal(section); err != nil {
+	section[route] = pricing.RulesRoute{Document: doc.ID, NoPolicy: "deny"}
+	if table["rules"], err = json.Marshal(section); err != nil {
 		return err
 	}
 	prices, err := json.MarshalIndent(table, "", "  ")

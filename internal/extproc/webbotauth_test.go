@@ -47,14 +47,14 @@ func agentStore(t *testing.T) *pricing.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"rules":{"httproute/shop/metered":{"document":"`+rulesDocument+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := `{"keys":[{"kid":"` + wbaThumb + `","thumbprint":"` + wbaThumb + `","x":"` + wbaX + `"}]}`
 	data := map[string]string{
-		pricing.PolicyKey(platformProject): string(b),
-		pricing.AgentsKey:                  `{"` + wbaAgent + `":` + key + `,"https://unnamed.example":` + key + `}`,
+		pricing.PolicyKey(rulesDocument): string(b),
+		pricing.AgentsKey:                `{"` + wbaAgent + `":` + key + `,"https://unnamed.example":` + key + `}`,
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	p.LoadPolicies(data, nil, log)
@@ -65,7 +65,7 @@ func agentStore(t *testing.T) *pricing.Store {
 }
 
 // signedHeaders signs @authority and signature-agent for the test requests' authority, at
-// the platform test's clock, naming agent.
+// the rules test's clock, naming agent.
 func signedHeaders(t *testing.T, key ed25519.PrivateKey, agent string) []string {
 	t.Helper()
 	params := `("@authority" "signature-agent");created=1760000000;expires=1760000060;keyid="` + wbaThumb + `";tag="web-bot-auth"`
@@ -85,8 +85,8 @@ func testSigningKey(t *testing.T) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-func TestPlatformSignatureAgent(t *testing.T) {
-	pt := newPlatformTest(t, agentStore(t))
+func TestRulesSignatureAgent(t *testing.T) {
+	pt := newRulesTest(t, agentStore(t))
 	key := testSigningKey(t)
 	const path = "/anything/platform/blocked"
 
@@ -112,8 +112,8 @@ func TestPlatformSignatureAgent(t *testing.T) {
 
 // A field sent on two lines is joined, as HTTP and RFC 9421 read it: a second, unverifiable
 // signature on its own Signature-Input and Signature lines does not hide the good one.
-func TestPlatformSignatureOnSeveralLines(t *testing.T) {
-	pt := newPlatformTest(t, agentStore(t))
+func TestRulesSignatureOnSeveralLines(t *testing.T) {
+	pt := newRulesTest(t, agentStore(t))
 	h := signedHeaders(t, testSigningKey(t), wbaAgent)
 	h = append(h,
 		"signature-input", `zz=("@authority");created=1760000000;expires=1760000060;keyid="nope"`,

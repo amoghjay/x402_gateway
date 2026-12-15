@@ -308,10 +308,10 @@ func (r *Reconciler) project(ctx context.Context) error {
 	routes := map[string]pricing.Route{}
 	blocked := map[string]string{}
 	namespaces := map[string]bool{}
-	platformRoutes := map[string]pricing.PlatformRoute{} // routes a rules policy decides
-	docs := map[string]string{}                          // their policy documents, by ConfigMap key
-	origins := map[string][]client.ObjectKey{}           // signature-agent origin → the policies naming it
-	owner := map[string]string{}                         // route key → the policy that has it
+	rulesRoutes := map[string]pricing.RulesRoute{} // routes a rules policy decides
+	docs := map[string]string{}                    // their policy documents, by ConfigMap key
+	origins := map[string][]client.ObjectKey{}     // signature-agent origin → the policies naming it
+	owner := map[string]string{}                   // route key → the policy that has it
 	for i := range list.Items {
 		pp := &list.Items[i]
 		route := &metav1.PartialObjectMetadata{}
@@ -339,7 +339,7 @@ func (r *Reconciler) project(ctx context.Context) error {
 			doc, _ := Compile(pp, r.Networks) // validate has called it
 			// noPolicy is what the route answers if the filter holds no document for it (one
 			// it could not read): refused, never served free.
-			platformRoutes[key] = pricing.PlatformRoute{Project: doc.ID, NoPolicy: compiled.Deny}
+			rulesRoutes[key] = pricing.RulesRoute{Document: doc.ID, NoPolicy: compiled.Deny}
 			docs[pricing.PolicyKey(doc.ID)] = string(doc.Body)
 			for _, o := range doc.Origins {
 				origins[o] = append(origins[o], client.ObjectKeyFromObject(pp))
@@ -351,10 +351,10 @@ func (r *Reconciler) project(ctx context.Context) error {
 	}
 	for key := range blocked {
 		delete(routes, key)
-		delete(platformRoutes, key)
+		delete(rulesRoutes, key)
 	}
 
-	table, err := tableJSON(routes, blocked, platformRoutes, pricing.KeysHTTPRoute, r.Networks)
+	table, err := tableJSON(routes, blocked, rulesRoutes, pricing.KeysHTTPRoute, r.Networks)
 	if err != nil {
 		// Each route passed validate on its own, so this cannot happen; if it does, the
 		// last good table stays in place and the error surfaces in the log.

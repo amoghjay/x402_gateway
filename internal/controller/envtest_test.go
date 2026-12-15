@@ -339,7 +339,7 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if r, ok := prices.Platform(rulesRoute); !ok || r.Project != doc.ID || r.NoPolicy != "deny" {
+			if r, ok := prices.Rules(rulesRoute); !ok || r.Document != doc.ID || r.NoPolicy != "deny" {
 				return fmt.Errorf("rules route = %+v, %v", r, ok)
 			}
 			if _, priced := prices.Lookup(rulesRoute); priced {
@@ -400,7 +400,7 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, ok := prices.Platform(rulesRoute); ok {
+			if _, ok := prices.Rules(rulesRoute); ok {
 				return errors.New("still on its document")
 			}
 			if why, blocked := prices.Blocked(rulesRoute); !blocked || !strings.Contains(why, "zero address") {
@@ -450,10 +450,10 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			a, _ := prices.Platform(rulesRoute)
-			b, _ := prices.Platform("httproute/shop/metered")
-			if a.Project != doc.ID || b.Project != otherDoc.ID {
-				return fmt.Errorf("routes on %q and %q", a.Project, b.Project)
+			a, _ := prices.Rules(rulesRoute)
+			b, _ := prices.Rules("httproute/shop/metered")
+			if a.Document != doc.ID || b.Document != otherDoc.ID {
+				return fmt.Errorf("routes on %q and %q", a.Document, b.Document)
 			}
 			return nil
 		})
@@ -468,7 +468,7 @@ func TestReconciler(t *testing.T) {
 			if why, ok := prices.Blocked("httproute/shop/metered"); !ok || !strings.Contains(why, "both target this route") {
 				return fmt.Errorf("blocked = %v (%q)", ok, why)
 			}
-			if _, ok := prices.Platform(rulesRoute); !ok {
+			if _, ok := prices.Rules(rulesRoute); !ok {
 				return errors.New("the other route was disturbed")
 			}
 			return nil
@@ -479,7 +479,7 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if b, ok := prices.Platform("httproute/shop/metered"); !ok || b.Project != otherDoc.ID {
+			if b, ok := prices.Rules("httproute/shop/metered"); !ok || b.Document != otherDoc.ID {
 				return fmt.Errorf("route = %+v, %v", b, ok)
 			}
 			return nil
@@ -494,7 +494,7 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, ok := prices.Platform("httproute/shop/metered"); ok {
+			if _, ok := prices.Rules("httproute/shop/metered"); ok {
 				return errors.New("route still listed")
 			}
 			return h.document(key, doc.Body)
@@ -630,7 +630,7 @@ func TestReconciler(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, ok := prices.Platform(rulesRoute); ok {
+			if _, ok := prices.Rules(rulesRoute); ok {
 				return errors.New("route still listed")
 			}
 			return nil

@@ -19,9 +19,9 @@ import (
 
 // DirWatcher keeps a Store in step with a directory, for a filter that runs without
 // Kubernetes. The directory holds the same files a price-table ConfigMap holds as keys:
-// prices.json, and for Radius Platform routes agents.json and policy-<project>.json. That
-// is also the layout of a ConfigMap mounted as a volume, and what `x402-controller sync`
-// writes, so one reader serves compose, a VM and an in-cluster mount.
+// prices.json, and for routes decided by policy rules, policy-<id>.json and agents.json.
+// That is also the layout of a ConfigMap mounted as a volume, and what `x402-controller
+// compile` writes, so one reader serves compose, a VM and an in-cluster mount.
 //
 // It reads the directory every Every (and at once on Reload) and applies it only when the
 // files' contents changed. Polling, not file events: no dependency, and it sees through

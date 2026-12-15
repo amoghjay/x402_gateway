@@ -19,23 +19,23 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/pricing"
 )
 
-// The project in ../policy/testdata/three_options.json and the route that follows it.
+// The document in ../policy/testdata/three_options.json and the route that follows it.
 const (
-	platformProject = "00000000-0000-4000-8000-0000000000aa"
-	platformRoute   = "httproute/shop/metered/rule/0/match/0"
+	rulesDocument = "00000000-0000-4000-8000-0000000000aa"
+	rulesRoute    = "httproute/shop/metered/rule/0/match/0"
 )
 
-// platformStore loads a table with one platform route, and the project's document unless
+// rulesStore loads a table with one rules route, and its document unless
 // doc is empty, the way the watcher does.
-func platformStore(t *testing.T, noPolicy, doc string) *pricing.Store {
+func rulesStore(t *testing.T, noPolicy, doc string) *pricing.Store {
 	t.Helper()
-	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/metered":{"project":"`+platformProject+`","noPolicy":"`+noPolicy+`"}}}`), chain.BaseSepolia)
+	p, err := pricing.Parse([]byte(`{"schemaVersion":1,"routes":{},"rules":{"httproute/shop/metered":{"document":"`+rulesDocument+`","noPolicy":"`+noPolicy+`"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := map[string]string{}
 	if doc != "" {
-		data[pricing.PolicyKey(platformProject)] = doc
+		data[pricing.PolicyKey(rulesDocument)] = doc
 	}
 	p.LoadPolicies(data, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s := pricing.NewStore()
@@ -52,7 +52,7 @@ func compiledDoc(t *testing.T) string {
 	return string(b)
 }
 
-type platformTest struct {
+type rulesTest struct {
 	t     *testing.T
 	srv   *Server
 	logs  *logBuf
@@ -60,7 +60,7 @@ type platformTest struct {
 	conn  func() extprocv3.ExternalProcessor_ProcessClient
 }
 
-func newPlatformTest(t *testing.T, store *pricing.Store) *platformTest {
+func newRulesTest(t *testing.T, store *pricing.Store) *rulesTest {
 	t.Helper()
 	logs := &logBuf{}
 	mr := miniredis.RunT(t)
@@ -69,20 +69,20 @@ func newPlatformTest(t *testing.T, store *pricing.Store) *platformTest {
 	srv := NewServer(slog.New(slog.NewJSONHandler(logs, nil)), 0, store).WithCounters(counter.New(rc))
 	srv.now = func() time.Time { return time.Unix(1_760_000_010, 0) } // 30 s left in the minute
 	conn := serve(t, srv)
-	return &platformTest{t: t, srv: srv, logs: logs, redis: mr, conn: func() extprocv3.ExternalProcessor_ProcessClient { return open(t, conn) }}
+	return &rulesTest{t: t, srv: srv, logs: logs, redis: mr, conn: func() extprocv3.ExternalProcessor_ProcessClient { return open(t, conn) }}
 }
 
 // request sends one request phase from a client at addr ("" for no source.address).
-func (pt *platformTest) request(stream extprocv3.ExternalProcessor_ProcessClient, method, path, addr string, kv ...string) *extprocv3.ProcessingResponse {
+func (pt *rulesTest) request(stream extprocv3.ExternalProcessor_ProcessClient, method, path, addr string, kv ...string) *extprocv3.ProcessingResponse {
 	pt.t.Helper()
-	req := requestHeaders(platformRoute, append([]string{":method", method, ":path", path}, kv...)...)
+	req := requestHeaders(rulesRoute, append([]string{":method", method, ":path", path}, kv...)...)
 	if addr != "" {
 		req.Attributes[attributesKey].Fields[sourceAddressAttr] = structpb.NewStringValue(addr)
 	}
 	return roundTrip(pt.t, stream, req)
 }
 
-func (pt *platformTest) respond(stream extprocv3.ExternalProcessor_ProcessClient) map[string]string {
+func (pt *rulesTest) respond(stream extprocv3.ExternalProcessor_ProcessClient) map[string]string {
 	pt.t.Helper()
 	resp := roundTrip(pt.t, stream, &extprocv3.ProcessingRequest{Request: &extprocv3.ProcessingRequest_ResponseHeaders{
 		ResponseHeaders: &extprocv3.HttpHeaders{Headers: headers(":status", "200", "ratelimit-limit", "999")},
@@ -119,8 +119,8 @@ func denied(t *testing.T, resp *extprocv3.ProcessingResponse, status int, code s
 	return h
 }
 
-func TestPlatformAllowAndDeny(t *testing.T) {
-	pt := newPlatformTest(t, platformStore(t, "deny", compiledDoc(t)))
+func TestRulesAllowAndDeny(t *testing.T) {
+	pt := newRulesTest(t, rulesStore(t, "deny", compiledDoc(t)))
 
 	// The free rule: forwarded, without the client's payment headers, and no limit headers.
 	s := pt.conn()
@@ -143,7 +143,7 @@ func TestPlatformAllowAndDeny(t *testing.T) {
 	// blocked endpoint falls to the default.
 	continued(t, pt.request(pt.conn(), "HEAD", "/anything/platform/blocked", "203.0.113.5:4711"))
 
-	for _, want := range []string{`"decision":"rule_allowed"`, `"decision":"rule_denied"`, `"rule":"get-anything-platform-blocked/deny"`, `"policyVersion":2`, `"policy":"` + platformProject + `"`} {
+	for _, want := range []string{`"decision":"rule_allowed"`, `"decision":"rule_denied"`, `"rule":"get-anything-platform-blocked/deny"`, `"policyVersion":2`, `"policy":"` + rulesDocument + `"`} {
 		if !strings.Contains(pt.logs.String(), want) {
 			t.Errorf("log lacks %s", want)
 		}
@@ -153,8 +153,8 @@ func TestPlatformAllowAndDeny(t *testing.T) {
 // The rate limit is one count in Redis: the sixth request in the minute is refused with 429
 // and Retry-After, and every allowed response carries the limit headers, ours replacing the
 // backend's.
-func TestPlatformRateLimit(t *testing.T) {
-	pt := newPlatformTest(t, platformStore(t, "deny", compiledDoc(t)))
+func TestRulesRateLimit(t *testing.T) {
+	pt := newRulesTest(t, rulesStore(t, "deny", compiledDoc(t)))
 	for i := 1; i <= 5; i++ {
 		s := pt.conn()
 		continued(t, pt.request(s, "GET", "/anything/platform/limited", "198.51.100.1:1"))
@@ -174,8 +174,8 @@ func TestPlatformRateLimit(t *testing.T) {
 
 // The free quota counts per client address, from Envoy's source.address. Past it the charge
 // applies: a 402.
-func TestPlatformFreeQuotaPerClient(t *testing.T) {
-	pt := newPlatformTest(t, platformStore(t, "deny", compiledDoc(t)))
+func TestRulesFreeQuotaPerClient(t *testing.T) {
+	pt := newRulesTest(t, rulesStore(t, "deny", compiledDoc(t)))
 	for i := 0; i < 3; i++ {
 		continued(t, pt.request(pt.conn(), "GET", "/anything/platform/metered", "203.0.113.5:4711"))
 	}
@@ -202,8 +202,8 @@ func TestPlatformFreeQuotaPerClient(t *testing.T) {
 
 // With Redis down every counter reads as failed: counter_error is within in this document, so
 // the limited rule allows, and without a working count no limit headers are sent.
-func TestPlatformCounterFailure(t *testing.T) {
-	pt := newPlatformTest(t, platformStore(t, "deny", compiledDoc(t)))
+func TestRulesCounterFailure(t *testing.T) {
+	pt := newRulesTest(t, rulesStore(t, "deny", compiledDoc(t)))
 	pt.redis.Close()
 	s := pt.conn()
 	continued(t, pt.request(s, "GET", "/anything/platform/limited", "198.51.100.1:1"))
@@ -216,7 +216,7 @@ func TestPlatformCounterFailure(t *testing.T) {
 
 	// counter_error over: the same failure denies.
 	over := strings.Replace(compiledDoc(t), `"counter_error": "within"`, `"counter_error": "over"`, 1)
-	pt = newPlatformTest(t, platformStore(t, "deny", over))
+	pt = newRulesTest(t, rulesStore(t, "deny", over))
 	pt.redis.Close()
 	h := denied(t, pt.request(pt.conn(), "GET", "/anything/platform/limited", "198.51.100.1:1"), 429, "rate_limited")
 	if _, ok := h["retry-after"]; ok {
@@ -224,13 +224,13 @@ func TestPlatformCounterFailure(t *testing.T) {
 	}
 }
 
-func TestPlatformNoPolicy(t *testing.T) {
-	pt := newPlatformTest(t, platformStore(t, "deny", ""))
+func TestRulesNoPolicy(t *testing.T) {
+	pt := newRulesTest(t, rulesStore(t, "deny", ""))
 	denied(t, pt.request(pt.conn(), "GET", "/anything/platform/free", "203.0.113.5:1"), 503, "policy_unavailable")
 	if !strings.Contains(pt.logs.String(), `"decision":"policy_unavailable"`) {
 		t.Error("decision not logged")
 	}
 
-	pt = newPlatformTest(t, platformStore(t, "allow", ""))
+	pt = newRulesTest(t, rulesStore(t, "allow", ""))
 	continued(t, pt.request(pt.conn(), "GET", "/anything/platform/paid/1", "203.0.113.5:1"))
 }

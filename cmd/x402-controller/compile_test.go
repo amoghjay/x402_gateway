@@ -38,15 +38,15 @@ func TestCompileWritesAFilterDirectory(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
 	}
 	p := loadDir(t, dir)
-	r, ok := p.Platform("rules")
+	r, ok := p.Rules("rules")
 	if !ok || r.NoPolicy != "deny" {
 		t.Fatalf("route = %+v, %v", r, ok)
 	}
-	pol := p.Policy(r.Project)
+	pol := p.Policy(r.Document)
 	if pol == nil || len(pol.Rules) != 5 || pol.Version != 1 || pol.Rules[4].Action.Accepts[0].Amount != "1000" {
 		t.Fatalf("policy = %+v", pol)
 	}
-	if !strings.Contains(out.String(), pricing.PolicyKey(r.Project)) || !strings.Contains(out.String(), pricing.ConfigMapKey) {
+	if !strings.Contains(out.String(), pricing.PolicyKey(r.Document)) || !strings.Contains(out.String(), pricing.ConfigMapKey) {
 		t.Errorf("output does not name the files written: %s", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, pricing.AgentsKey)); err == nil {
@@ -58,8 +58,8 @@ func TestCompileWritesAFilterDirectory(t *testing.T) {
 	if code := runCompile([]string{"-f", demoRules, "-out", dir, "-route", "rules"}, &out, &errOut); code != 0 {
 		t.Fatalf("second run: exit %d: %s", code, errOut.String())
 	}
-	if again, _ := loadDir(t, dir).Platform("rules"); again.Project != r.Project {
-		t.Errorf("the document id changed between runs: %s, %s", r.Project, again.Project)
+	if again, _ := loadDir(t, dir).Rules("rules"); again.Document != r.Document {
+		t.Errorf("the document id changed between runs: %s, %s", r.Document, again.Document)
 	}
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 2 {
@@ -85,8 +85,8 @@ func TestCompileKeepsTheRestOfTheTable(t *testing.T) {
 		}
 	}
 	p := loadDir(t, dir)
-	if _, ok := p.Lookup("weather"); !ok || p.Len() != 1 || p.PlatformLen() != 2 {
-		t.Errorf("priced %v, rules routes %v", p.Keys(), p.PlatformKeys())
+	if _, ok := p.Lookup("weather"); !ok || p.Len() != 1 || p.RulesLen() != 2 {
+		t.Errorf("priced %v, rules routes %v", p.Keys(), p.RulesKeys())
 	}
 }
 

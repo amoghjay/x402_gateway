@@ -47,7 +47,7 @@ func TestValidate(t *testing.T) {
 	// A route decided by policy rules: the table names the document, and the document (the
 	// controller's golden output for the demo policy) is beside it.
 	const docID = "5f0c8a52-6c1e-4b7d-9a3e-2d1f4b6c8e90"
-	rulesTable := `{"schemaVersion":1,"routes":{},"platform":{"rules":{"project":"` + docID + `","noPolicy":"deny"}}}`
+	rulesTable := `{"schemaVersion":1,"routes":{},"rules":{"rules":{"document":"` + docID + `","noPolicy":"deny"}}}`
 	doc, err := os.ReadFile("../../internal/controller/testdata/demo-rules.policy.json")
 	if err != nil {
 		t.Fatal(err)

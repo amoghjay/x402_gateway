@@ -17,7 +17,7 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/x402/verify"
 )
 
-// The facilitator-only path: a platform payment option this filter cannot check itself
+// The facilitator-only path: a rule's payment option this filter cannot check itself
 // (Permit2, or a token on a network it has no profile for). It is the gate standard's §6.2
 // path, plus a replay claim:
 //

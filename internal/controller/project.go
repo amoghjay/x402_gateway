@@ -95,17 +95,17 @@ func validate(pp *v1alpha1.PaymentPolicy, networks []chain.Profile) error {
 
 // tableJSON is the price table: the accepted routes priced, and the routes whose policy
 // is invalid blocked. Validated as the filter would; any error refuses it.
-func tableJSON(routes map[string]pricing.Route, blocked map[string]string, platform map[string]pricing.PlatformRoute, keys pricing.KeyStyle, networks []chain.Profile) ([]byte, error) {
+func tableJSON(routes map[string]pricing.Route, blocked map[string]string, rules map[string]pricing.RulesRoute, keys pricing.KeyStyle, networks []chain.Profile) ([]byte, error) {
 	if routes == nil {
 		routes = map[string]pricing.Route{} // "routes": {} rather than null
 	}
 	if len(blocked) == 0 {
 		blocked = nil // omitted: a filter from before blocked routes still reads the table
 	}
-	if len(platform) == 0 {
-		platform = nil // omitted when no route has rules
+	if len(rules) == 0 {
+		rules = nil // omitted when no route has rules
 	}
-	data, err := json.MarshalIndent(pricing.Table{SchemaVersion: pricing.SchemaVersion, Routes: routes, Blocked: blocked, Platform: platform}, "", "  ")
+	data, err := json.MarshalIndent(pricing.Table{SchemaVersion: pricing.SchemaVersion, Routes: routes, Blocked: blocked, Rules: rules}, "", "  ")
 	if err != nil {
 		return nil, err
 	}

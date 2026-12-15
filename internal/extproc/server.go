@@ -149,7 +149,7 @@ type Payments struct {
 	FacilitatorVerify bool
 	VerifyTimeout     time.Duration // default DefaultVerifyTimeout
 
-	// FacilitatorHTTP is the client for facilitators a Radius Platform compiled policy
+	// FacilitatorHTTP is the client for facilitators a policy document
 	// names (each payment option carries its own). One facilitator.Client is kept per URL.
 	FacilitatorHTTP *http.Client
 	byURL           sync.Map // facilitator URL → *facilitator.Client
@@ -168,7 +168,7 @@ func (p *Payments) facilitatorAt(url string) *facilitator.Client {
 	return c.(*facilitator.Client)
 }
 
-// facilitator is the request's facilitator: the one its payment option names (a platform
+// facilitator is the request's facilitator: the one its payment option names (a rules
 // route), else its network's.
 func (s *Server) facilitator(st *request) *facilitator.Client {
 	if st.fac != nil {
@@ -195,7 +195,7 @@ type Server struct {
 	delay          time.Duration
 	prices         *pricing.Store
 	pay            *Payments
-	counters       *counter.Store   // platform routes' limits; nil reads every counter as failed
+	counters       *counter.Store   // rules routes' limits; nil reads every counter as failed
 	now            func() time.Time // the policy's clock: counter windows; tests set it
 	keys           pricing.KeyStyle // how Envoy's route names map to table keys
 	routeFrom      RouteSource      // where the route is read from; Envoy's xds.route_name by default
@@ -256,9 +256,9 @@ type request struct {
 	unknown  bool // Sync: the settle's outcome is not known; the in-flight amount stays until its TTL
 	held     bool // Sync: the payment's record (reserve.Held) is written and not yet cleared
 
-	ruleHeaders map[string]string   // platform route: the decision's limit headers, for the response
-	fac         *facilitator.Client // platform route: the facilitator the paid option names
-	remote      *remotePayment      // platform route: a payment on the facilitator-only path
+	ruleHeaders map[string]string   // rules route: the decision's limit headers, for the response
+	fac         *facilitator.Client // rules route: the facilitator the paid option names
+	remote      *remotePayment      // rules route: a payment on the facilitator-only path
 }
 
 // Process handles one HTTP request's stream: one message in, one answer out, per phase.
@@ -359,8 +359,8 @@ func (s *Server) requestHeaders(ctx context.Context, req *extprocv3.ProcessingRe
 		log.Error("route's payment policy is invalid; refused", "decision", PolicyInvalid, "reason", why)
 		return plain(http.StatusServiceUnavailable, "x402 filter: this route's payment policy is invalid\n", PolicyInvalid)
 	}
-	if pr, ok := table.Platform(key); ok {
-		return s.platformRequest(ctx, req, h, st, key, table, pr)
+	if pr, ok := table.Rules(key); ok {
+		return s.rulesRequest(ctx, req, h, st, key, table, pr)
 	}
 	entry, ok := table.Lookup(key)
 	if !ok && s.refuseUnpriced {
@@ -486,7 +486,7 @@ func chargeable(code int) bool { return code >= 200 && code <= 399 && code != ht
 // Async path is kept to one Redis call so it cannot approach Envoy's per-message
 // timeout, which after a served response would turn a 200 into a 504.
 func (s *Server) responseHeaders(ctx context.Context, h map[string]string, st *request) *extprocv3.ProcessingResponse {
-	// A platform rule's decision may carry limit headers; they go on whatever the client
+	// A rule's decision may carry limit headers; they go on whatever the client
 	// gets (§4.5).
 	return withRuleHeaders(s.respond(ctx, h, st), st.ruleHeaders)
 }

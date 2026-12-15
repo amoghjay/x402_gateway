@@ -17,7 +17,7 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/x402/eip3009"
 )
 
-// A platform rule that charges (gate standard §6). The 402 offers every compiled payment
+// A rule that charges (gate standard §6). The 402 offers every compiled payment
 // option, in order (§6.1). A payment is matched to the option it says it accepted, and
 // that option decides how it is taken:
 //
@@ -34,7 +34,7 @@ import (
 // repeated /settle with success (re-tested 2026-11-20), so the facilitator alone does not
 // stop a replay.
 
-// offerTimeoutSeconds is maxTimeoutSeconds on every platform offer; the standard says 60 is
+// offerTimeoutSeconds is maxTimeoutSeconds on every rule's offer; the standard says 60 is
 // usual.
 const offerTimeoutSeconds = 60
 
@@ -108,7 +108,7 @@ func localEntry(key string, d policy.Decision, req x402.Requirements, profile ch
 		Route: pricing.Route{
 			Network: req.Network, Price: req.Amount, Asset: req.Asset, PayTo: req.PayTo,
 			AssetTransferMethod: x402.TransferEIP3009, MaxTimeoutSeconds: offerTimeoutSeconds,
-			FailureMode: pricing.FailureClosed, CaptureMode: pricing.CaptureSync, // platform routes always settle before release
+			FailureMode: pricing.FailureClosed, CaptureMode: pricing.CaptureSync, // rules routes always settle before release
 			Description: d.Description,
 		},
 		Network:      profile,
@@ -167,9 +167,9 @@ func matchOffer(offers []offer, acc x402.Requirements) (offer, bool) {
 	return offer{}, false
 }
 
-// platformCharge answers a request a charge rule decided: the 402 with every option, or the
+// rulesCharge answers a request a charge rule decided: the 402 with every option, or the
 // paid path for the option the payment picked.
-func (s *Server) platformCharge(ctx context.Context, h map[string]string, st *request, key string, d policy.Decision, table *pricing.Prices) *extprocv3.ProcessingResponse {
+func (s *Server) rulesCharge(ctx context.Context, h map[string]string, st *request, key string, d policy.Decision, table *pricing.Prices) *extprocv3.ProcessingResponse {
 	if len(d.Accepts) == 0 { // policy.Parse refuses this; never serve a charge free
 		return plain(503, "x402 filter: this route's charge has no payment options\n", PolicyInvalid)
 	}

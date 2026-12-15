@@ -10,9 +10,9 @@ import (
 	"github.com/amoghjay/x402_gateway/internal/chain"
 )
 
-const agentsProject = "00000000-0000-4000-8000-0000000000aa"
+const agentsDocument = "00000000-0000-4000-8000-0000000000aa"
 
-// agentsTable loads a table whose one platform route's policy names origins (none when
+// agentsTable loads a table whose one rules route's document names origins (none when
 // empty), with data[AgentsKey] = agents when agents is not "".
 func agentsTable(t *testing.T, agents string, prev *Prices, origins ...string) *Prices {
 	t.Helper()
@@ -35,11 +35,11 @@ func agentsTable(t *testing.T, agents string, prev *Prices, origins ...string) *
 		out, _ := json.Marshal(m)
 		doc = string(out)
 	}
-	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"platform":{"httproute/shop/r":{"project":"`+agentsProject+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
+	p, err := Parse([]byte(`{"schemaVersion":1,"routes":{},"rules":{"httproute/shop/r":{"document":"`+agentsDocument+`","noPolicy":"deny"}}}`), chain.BaseSepolia)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := map[string]string{PolicyKey(agentsProject): doc}
+	data := map[string]string{PolicyKey(agentsDocument): doc}
 	if agents != "" {
 		data[AgentsKey] = agents
 	}
@@ -53,7 +53,7 @@ const oneKey = `{"keys":[{"thumbprint":"t","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_o
 
 func TestDirectoriesOnlyForNamedOrigins(t *testing.T) {
 	p := agentsTable(t, `{"https://a.example":`+oneKey+`,"https://b.example":`+oneKey+`}`, nil, "https://A.example/")
-	dirs := p.Directories(agentsProject)
+	dirs := p.Directories(agentsDocument)
 	if dirs == nil {
 		t.Fatal("no directories for a policy naming an origin")
 	}
@@ -63,10 +63,10 @@ func TestDirectoriesOnlyForNamedOrigins(t *testing.T) {
 	if _, ok := dirs("https://b.example"); ok {
 		t.Error("keys for an origin the policy does not name")
 	}
-	if agentsTable(t, `{"https://a.example":`+oneKey+`}`, nil).Directories(agentsProject) != nil {
+	if agentsTable(t, `{"https://a.example":`+oneKey+`}`, nil).Directories(agentsDocument) != nil {
 		t.Error("directories for a policy naming no origin")
 	}
-	if (*Prices)(nil).Directories(agentsProject) != nil {
+	if (*Prices)(nil).Directories(agentsDocument) != nil {
 		t.Error("nil table")
 	}
 }
@@ -74,11 +74,11 @@ func TestDirectoriesOnlyForNamedOrigins(t *testing.T) {
 func TestLoadAgentsKeepsTheLastGood(t *testing.T) {
 	good := agentsTable(t, `{"https://a.example":`+oneKey+`}`, nil, "https://a.example")
 	bad := agentsTable(t, `{not json`, good, "https://a.example")
-	if _, ok := bad.Directories(agentsProject)("https://a.example"); !ok {
+	if _, ok := bad.Directories(agentsDocument)("https://a.example"); !ok {
 		t.Error("an unreadable value dropped the keys in force")
 	}
 	none := agentsTable(t, "", good, "https://a.example")
-	if _, ok := none.Directories(agentsProject)("https://a.example"); ok {
+	if _, ok := none.Directories(agentsDocument)("https://a.example"); ok {
 		t.Error("keys kept after the controller removed them")
 	}
 }

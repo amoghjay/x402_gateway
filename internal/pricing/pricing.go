@@ -51,9 +51,9 @@ const ConfigMapKey = "prices.json"
 // origins the loaded policies name: a JSON object from origin to webbotauth.Directory.
 const AgentsKey = "agents.json"
 
-// PolicyKey is the ConfigMap data key holding a Radius Platform project's compiled policy,
-// beside the table: one key per project that a PaymentPolicy names, the document as served.
-func PolicyKey(projectID string) string { return "policy-" + strings.ToLower(projectID) + ".json" }
+// PolicyKey is the ConfigMap data key holding a rules policy's document, beside the table:
+// one key per document, named by the document's id.
+func PolicyKey(documentID string) string { return "policy-" + strings.ToLower(documentID) + ".json" }
 
 // The modes that are built. Open is in the schema already (backlog) and is refused
 // until it exists, rather than silently treated as the default.
@@ -92,17 +92,17 @@ type Table struct {
 	// Blocked lists routes whose PaymentPolicy exists but is invalid, with the reason.
 	// The filter answers 503 on them rather than serving them free.
 	Blocked map[string]string `json:"blocked,omitempty"`
-	// Platform lists the routes a Radius Platform project's compiled policy governs. The
-	// documents are in the same ConfigMap, under PolicyKey(project). Omitted when empty, so
-	// a table without platform routes still loads in a filter from before them.
-	Platform map[string]PlatformRoute `json:"platform,omitempty"`
+	// Rules lists the routes a policy document decides: those of a PaymentPolicy with
+	// rules. The documents are in the same ConfigMap, under PolicyKey(document). Omitted
+	// when empty.
+	Rules map[string]RulesRoute `json:"rules,omitempty"`
 }
 
-// PlatformRoute names the project whose compiled policy decides a route's requests.
-type PlatformRoute struct {
-	Project string `json:"project"` // the project ID, lower case
-	// NoPolicy is what the route answers while no document for the project was ever
-	// loaded: "deny" (503 policy_unavailable) or "allow".
+// RulesRoute names the policy document that decides a route's requests.
+type RulesRoute struct {
+	Document string `json:"document"` // the document's id: a UUID, lower case
+	// NoPolicy is what the route answers while the filter holds no document for it:
+	// "deny" (503 policy_unavailable) or "allow". The controller always writes "deny".
 	NoPolicy string `json:"noPolicy"`
 }
 
@@ -141,9 +141,9 @@ type Entry struct {
 type Prices struct {
 	entries  map[string]*Entry
 	blocked  map[string]string                 // route key → why it is refused
-	platform map[string]PlatformRoute          // route key → its project
-	policies map[string]*compiledpolicy.Policy // project → its loaded compiled policy (Watcher)
-	origins  map[string]map[string]bool        // project → the signature_agent origins its policy names
+	rules    map[string]RulesRoute             // route key → its policy document
+	policies map[string]*compiledpolicy.Policy // document id → the loaded document (Watcher)
+	origins  map[string]map[string]bool        // document id → the signature_agent origins it names
 	agents   map[string]*webbotauth.Directory  // origin → its Web Bot Auth keys (Watcher)
 	networks []chain.Profile                   // the networks this filter charges on, as passed to Parse
 }
@@ -162,33 +162,33 @@ func (p *Prices) Network(caip2 string) (chain.Profile, bool) {
 	return chain.Profile{}, false
 }
 
-// Platform returns the project that governs a route, if one does. It is safe on a nil
+// Rules returns the policy document that decides a route, if one does. It is safe on a nil
 // *Prices.
-func (p *Prices) Platform(key string) (PlatformRoute, bool) {
+func (p *Prices) Rules(key string) (RulesRoute, bool) {
 	if p == nil {
-		return PlatformRoute{}, false
+		return RulesRoute{}, false
 	}
-	r, ok := p.platform[key]
+	r, ok := p.rules[key]
 	return r, ok
 }
 
-// Policy returns a project's loaded compiled policy, or nil when none was ever loaded. It is
+// Policy returns a loaded policy document by id, or nil when none was ever loaded. It is
 // safe on a nil *Prices.
-func (p *Prices) Policy(project string) *compiledpolicy.Policy {
+func (p *Prices) Policy(document string) *compiledpolicy.Policy {
 	if p == nil {
 		return nil
 	}
-	return p.policies[strings.ToLower(project)]
+	return p.policies[strings.ToLower(document)]
 }
 
-// Directories returns what a project's signatures may verify against: the keys of the
-// origins its policy names, and no others. Nil when the policy names none, so the caller
+// Directories returns what signatures on a document's routes may verify against: the keys
+// of the origins the document names, and no others. Nil when the policy names none, so the caller
 // skips verification. It is safe on a nil *Prices.
-func (p *Prices) Directories(project string) webbotauth.Directories {
+func (p *Prices) Directories(document string) webbotauth.Directories {
 	if p == nil {
 		return nil
 	}
-	named := p.origins[strings.ToLower(project)]
+	named := p.origins[strings.ToLower(document)]
 	if len(named) == 0 {
 		return nil
 	}
@@ -201,12 +201,12 @@ func (p *Prices) Directories(project string) webbotauth.Directories {
 	}
 }
 
-// PlatformLen is the number of routes a platform project governs.
-func (p *Prices) PlatformLen() int {
+// RulesLen is the number of routes a policy document decides.
+func (p *Prices) RulesLen() int {
 	if p == nil {
 		return 0
 	}
-	return len(p.platform)
+	return len(p.rules)
 }
 
 // Sync reports whether the route settles before its response is released.
@@ -247,12 +247,12 @@ func (p *Prices) Keys() []string {
 	return slices.Sorted(maps.Keys(p.entries))
 }
 
-// PlatformKeys lists the routes a Radius Platform project governs, sorted.
-func (p *Prices) PlatformKeys() []string {
+// RulesKeys lists the routes a policy document decides, sorted.
+func (p *Prices) RulesKeys() []string {
 	if p == nil {
 		return nil
 	}
-	return slices.Sorted(maps.Keys(p.platform))
+	return slices.Sorted(maps.Keys(p.rules))
 }
 
 // Len is the number of priced routes.
@@ -305,14 +305,14 @@ func ParseKeys(data []byte, keys KeyStyle, networks ...chain.Profile) (*Prices, 
 			return nil, fmt.Errorf("pricing: decode: blocked: %w", err)
 		}
 	}
-	var platform map[string]json.RawMessage
-	if raw, ok := top["platform"]; ok {
-		if err := strictDecode(raw, &platform); err != nil {
-			return nil, fmt.Errorf("pricing: decode: platform: %w", err)
+	var rules map[string]json.RawMessage
+	if raw, ok := top["rules"]; ok {
+		if err := strictDecode(raw, &rules); err != nil {
+			return nil, fmt.Errorf("pricing: decode: rules: %w", err)
 		}
 	}
 
-	out := &Prices{entries: make(map[string]*Entry, len(routes)), blocked: map[string]string{}, platform: map[string]PlatformRoute{}, networks: networks}
+	out := &Prices{entries: make(map[string]*Entry, len(routes)), blocked: map[string]string{}, rules: map[string]RulesRoute{}, networks: networks}
 	for k, why := range blocked {
 		if err := keys.check(k); err != nil {
 			return nil, fmt.Errorf("pricing: blocked route %q: %w", k, err)
@@ -320,14 +320,14 @@ func ParseKeys(data []byte, keys KeyStyle, networks ...chain.Profile) (*Prices, 
 		out.blocked[k] = "policy invalid: " + why
 	}
 	var errs []error
-	for _, k := range slices.Sorted(maps.Keys(platform)) {
+	for _, k := range slices.Sorted(maps.Keys(rules)) {
 		if _, ok := out.blocked[k]; ok {
 			continue // blocked wins
 		}
-		pr, err := parsePlatformRoute(k, platform[k], keys)
+		pr, err := parseRulesRoute(k, rules[k], keys)
 		if err == nil {
 			if _, priced := routes[k]; priced {
-				err = errors.New("listed with a price and a platform project")
+				err = errors.New("listed with a price and under rules")
 			}
 		}
 		if err != nil {
@@ -336,13 +336,13 @@ func ParseKeys(data []byte, keys KeyStyle, networks ...chain.Profile) (*Prices, 
 			errs = append(errs, err)
 			continue
 		}
-		out.platform[k] = pr
+		out.rules[k] = pr
 	}
 	for _, k := range slices.Sorted(maps.Keys(routes)) {
 		if _, ok := out.blocked[k]; ok {
 			continue // listed as blocked as well as priced: blocked wins
 		}
-		if _, ok := platform[k]; ok {
+		if _, ok := rules[k]; ok {
 			continue // blocked above, for being both
 		}
 		e, err := parseRoute(k, routes[k], networks, keys)
@@ -360,32 +360,32 @@ func ParseKeys(data []byte, keys KeyStyle, networks ...chain.Profile) (*Prices, 
 	return out, nil
 }
 
-// parsePlatformRoute decodes and checks one platform entry.
-func parsePlatformRoute(key string, raw json.RawMessage, keys KeyStyle) (PlatformRoute, error) {
+// parseRulesRoute decodes and checks one entry of the table's rules section.
+func parseRulesRoute(key string, raw json.RawMessage, keys KeyStyle) (RulesRoute, error) {
 	if err := keys.check(key); err != nil {
-		return PlatformRoute{}, err
+		return RulesRoute{}, err
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
-		return PlatformRoute{}, fmt.Errorf("decode: %w", err)
+		return RulesRoute{}, fmt.Errorf("decode: %w", err)
 	}
-	if err := keysOf(obj, PlatformRoute{}, "platform route"); err != nil {
-		return PlatformRoute{}, fmt.Errorf("decode: %w", err)
+	if err := keysOf(obj, RulesRoute{}, "rules route"); err != nil {
+		return RulesRoute{}, fmt.Errorf("decode: %w", err)
 	}
-	var r PlatformRoute
+	var r RulesRoute
 	if err := strictDecode(raw, &r); err != nil {
-		return PlatformRoute{}, fmt.Errorf("decode: %w", err)
+		return RulesRoute{}, fmt.Errorf("decode: %w", err)
 	}
-	if !projectID.MatchString(r.Project) {
-		return PlatformRoute{}, fmt.Errorf("project %q is not a lower-case UUID", r.Project)
+	if !documentID.MatchString(r.Document) {
+		return RulesRoute{}, fmt.Errorf("document %q is not a lower-case UUID", r.Document)
 	}
 	if r.NoPolicy != compiledpolicy.Allow && r.NoPolicy != compiledpolicy.Deny {
-		return PlatformRoute{}, fmt.Errorf("noPolicy %q is not allow or deny", r.NoPolicy)
+		return RulesRoute{}, fmt.Errorf("noPolicy %q is not allow or deny", r.NoPolicy)
 	}
 	return r, nil
 }
 
-var projectID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var documentID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // ValidateRoute is Parse's check of one route: what the controller runs on a policy
 // before it puts the route in the table.
@@ -542,7 +542,7 @@ func (s *Store) Load() *Prices { return s.p.Load() }
 // Set replaces the table, and records it in the price-table metrics.
 func (s *Store) Set(p *Prices) {
 	s.p.Store(p)
-	metrics.PriceTable(p.Len(), p.PlatformLen(), len(p.BlockedKeys()), time.Now())
+	metrics.PriceTable(p.Len(), p.RulesLen(), len(p.BlockedKeys()), time.Now())
 	s.once.Do(func() { close(s.loaded) })
 }
 
