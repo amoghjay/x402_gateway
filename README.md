@@ -166,7 +166,9 @@ by every replica. [`deploy/k8s/demo-rules/`](deploy/k8s/demo-rules/README.md) ha
 policy and [`tools/drills/rules.sh`](tools/drills/rules.sh) checks each path against a
 gateway.
 
-The controller compiles the rules into a policy document the filter evaluates. The
+The controller compiles the rules into a policy document the filter evaluates; without
+Kubernetes, `x402-controller compile` writes the same files for a filter started with
+`-prices-dir`. The
 evaluator is a Go port of an MIT-licensed reference ([NOTICE](NOTICE)) and passes that
 reference's 73 conformance vectors in `go test ./internal/policy/`. Where this gate
 differs from the reference on purpose:

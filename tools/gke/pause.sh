@@ -35,7 +35,7 @@ die() { log "ERROR: $*" >&2; exit 1; }
 gc() { gcloud --project "$PROJECT" --quiet "$@"; }
 
 preflight() {
-  # Without direnv, gcloud and kubectl fall back to the Radius work config.
+  # Without direnv, gcloud and kubectl fall back to whatever other config is active.
   [[ -n "${CLOUDSDK_CONFIG:-}" ]] ||
     die "CLOUDSDK_CONFIG is unset: run from inside the repo with direnv loaded (direnv allow)."
   gc container clusters describe "$CLUSTER" --zone "$ZONE" --format='value(name)' >/dev/null ||
