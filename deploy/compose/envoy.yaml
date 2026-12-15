@@ -22,7 +22,7 @@ static_resources:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: ingress
                 # The client's address is the connection's: what source.address (below)
-                # carries to the filter for a Platform policy's per-IP limits.
+                # carries to the filter for a rules policy's per-IP limits.
                 use_remote_address: true
                 route_config:
                   name: gate
@@ -42,10 +42,10 @@ static_resources:
                         - name: paid
                           match: { path_separated_prefix: /anything/paid }
                           route: { cluster: upstream }
-                        # Governed by a Radius Platform project with compose.platform.yaml;
-                        # without it, not in the table, so refused like everything below.
-                        - name: platform
-                          match: { path_separated_prefix: /anything/platform }
+                        # Decided by policy rules with compose.rules.yaml; without it, not
+                        # in the table, so refused like everything below.
+                        - name: rules
+                          match: { path_separated_prefix: /anything/rules }
                           route: { cluster: upstream }
                         # Everything else: not in the table, so the filter answers 503.
                         - name: unlisted

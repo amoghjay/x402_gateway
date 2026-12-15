@@ -6,7 +6,7 @@ spend test tokens from `~/.x402/buyer-<network>.key`.
 | Path | What |
 |---|---|
 | [`sync.sh`](sync.sh) | `captureMode: Sync` drills: one payment sent 12 times at once, a payment settled outside the gate then sent through it, N paid requests in a row. |
-| [`platform.sh`](platform.sh) | The Phase 1 exit test for a Radius Platform route: free, denied, charged, metered and rate-limited answers, then a payment in each EIP-3009 option and its replay. PASS or FAIL per check. |
+| [`rules.sh`](rules.sh) | A route decided by policy rules (`deploy/k8s/demo-rules`): free, denied, charged, metered and rate-limited answers, then one payment and its replay. PASS or FAIL per check. |
 | [`wba-sign.mjs`](wba-sign.mjs) | Signs a request with Web Bot Auth, as ChatGPT's agent does, and prints the three headers for `curl -H`. Takes the agent's key file and origin; the origin must serve the public key. |
 | [`fac-shim/`](fac-shim/) | A drill-only proxy in front of a facilitator that can delay or hang `/settle`. Setup and teardown are in `shim.yaml`. |
 | [`permit2-buyer/`](permit2-buyer/README.md) | Pays a route's Permit2 option with the reference client `@x402/evm`, for the facilitator-only path. |

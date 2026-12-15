@@ -5,6 +5,9 @@
 #
 # The filter does not depend on this process. If it is down, the last price table and
 # the existing EnvoyExtensionPolicies keep working; new or deleted policies wait.
+#
+# Its only call outside the cluster is to the Web Bot Auth key directories of the
+# signature agents that policy rules name (match.signatureAgents), if any do.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -81,12 +84,6 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
-  # Radius Platform API keys (PaymentPolicy spec.platform.credentialsSecretRef), read one
-  # at a time by name, in this namespace only. No list or watch: the controller never
-  # caches Secrets, and an app team names a key here without being able to read it.
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -135,7 +132,7 @@ spec:
             # The networks a PaymentPolicy may charge on; keep it the same as the filter's.
             - -networks=base-sepolia
             # controller-runtime's metrics (reconciles, errors, work queue) plus the gate's
-            # build info and Radius Platform fetch counts. Off unless set.
+            # build info. Off unless set.
             - -metrics-addr=:8080
           env:
             # Where the price table, the grant and the Lease live: this namespace.
@@ -143,11 +140,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            # Sent to the Radius Platform as Radius-Gate-Instance with each policy fetch.
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
             - name: GOMEMLIMIT
               value: 100MiB
           ports:

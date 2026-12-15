@@ -56,7 +56,7 @@ name. The price table is in [`compose.yaml`](compose.yaml) (`configs.prices`):
 |---|---|---|
 | `paid` | `/anything/paid` | 0.001 test USDC on Base Sepolia to `PAY_TO`, settled before the response is released |
 | `free` | `/anything/free` | the filter is switched off for this route |
-| `platform` | `/anything/platform` | governed by a Radius Platform project with `compose.platform.yaml`; refused without it |
+| `rules` | `/anything/rules` | decided by policy rules with `compose.rules.yaml`; refused without it |
 | `unlisted` | everything else | not in the table, so the filter answers 503: a route whose name does not match the table is refused, never served free |
 
 Check a table: `docker compose run --rm filter validate /etc/x402/prices`.
@@ -77,20 +77,43 @@ Already running Envoy? Skip this stack's Envoy: add the `envoy.filters.http.ext_
 block and the `x402_filter` cluster from `envoy.yaml` to yours, name your routes, and run
 the filter, Redis and the settler.
 
-## Radius Platform policies
+## Policy rules
 
-To enforce a Radius Platform project's policy (allow, deny, rate limits, free quotas,
-payment options) instead of fixed prices, set `PLATFORM_ORG`, `PLATFORM_PROJECT` and
-`PLATFORM_KEY_FILE` (a file holding the project's connector key) in `.env`, then:
+To decide requests by rules (allow, deny, a rate limit, a free quota, a charge per path)
+instead of one fixed price per route:
 
 ```bash
-docker compose -f compose.yaml -f compose.platform.yaml up --build
+docker compose -f compose.yaml -f compose.rules.yaml up --build
 ```
 
-`x402-controller sync` fetches the project's compiled policy every 30 s into a volume the
-filter reads, keeping the last good policy if the Platform is unreachable. The project
-governs the route `platform`; its rules match paths inside it. Before the first policy
-arrives the route answers `503 policy_unavailable`.
+The rules are a `PaymentPolicy` manifest with `spec.rules`, written in
+[`compose.rules.yaml`](compose.rules.yaml) (`configs.rules`). `x402-controller compile`
+runs once at start: it compiles the manifest into a policy document
+(`policy-<id>.json`) and a `prices.json` that puts the route `rules` on it, in a volume the
+filter reads in place of `configs.prices`. Nothing outside the stack is called. A manifest
+that does not compile stops the stack from starting, with the reason in
+`docker compose logs compile`.
+
+| Request | Answer |
+|---|---|
+| `GET /anything/rules/free` | 200 |
+| `/anything/rules/blocked` | 403 `{"code":"not_for_sale"}` |
+| `/anything/rules/limited` | 200 five times a minute over all clients, then 429 |
+| `/anything/rules/metered` | 200 three times a minute per client address, then 402 |
+| `/anything/rules/paid/:id` | 402 until paid |
+| anything else under `/anything/rules` | 403 `{"code":"no_matching_rule"}` |
+
+With this file the route `paid` is not in the table, so it is refused like `unlisted`. To
+compile a manifest by hand, for a filter that reads a directory:
+
+```bash
+x402-controller compile -f policy.yaml -out /etc/x402/table -route rules
+x402-filter validate /etc/x402/table
+```
+
+`compile` keeps whatever else the directory's `prices.json` holds. If the rules name
+signature agents it fetches their key directories once into `agents.json`; run it again
+to refresh them.
 
 ## Behind a proxy that sends no route name
 
