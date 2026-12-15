@@ -18,16 +18,20 @@ resource "google_artifact_registry_repository" "images" {
     immutable_tags = false
   }
 
-  # Storage beyond the free 0.5 GB is billed per GB-month. Keep the 10 newest versions
+  # Storage beyond the free 0.5 GB is billed per GB-month. Keep the 30 newest versions
   # of each image and delete anything else older than 7 days. KEEP wins over DELETE, so
-  # a long pause never empties the repository.
+  # a long pause never empties the repository. Each CI build pushes 3 versions of an
+  # image (the tagged one and 2 untagged), so 30 is about the last 10 builds. At 10 it
+  # was about 3, and on 2026-12-07 the images the cluster was running had been deleted:
+  # the next pod restart could not pull them and the gate was down until a newer tag
+  # was applied.
   cleanup_policy_dry_run = false
 
   cleanup_policies {
     id     = "keep-recent"
     action = "KEEP"
     most_recent_versions {
-      keep_count = 10
+      keep_count = 30
     }
   }
 
