@@ -8,7 +8,7 @@ import json, os, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-UPSTREAM = os.environ.get("UPSTREAM", "https://facilitator.testnet.radiustech.xyz")
+UPSTREAM = os.environ.get("UPSTREAM", "https://x402.org/facilitator")
 state = {"m": "forward", "d": 0.0}
 lock = threading.Lock()
 

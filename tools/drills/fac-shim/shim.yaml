@@ -1,4 +1,4 @@
-# Drill only: a proxy in front of the Radius testnet facilitator, for the drills that need
+# Drill only: a proxy in front of the network's facilitator, for the drills that need
 # /settle to be slow (the >2 s case, a filter killed mid-settle). Never leave it running.
 #
 # Setup (from the repo root):
@@ -6,10 +6,10 @@
 #   kubectl apply -f tools/drills/fac-shim/shim.yaml
 #   kubectl -n x402-system patch deploy x402-filter --type=json -p='[{"op":"add",
 #     "path":"/spec/template/spec/containers/0/args/-",
-#     "value":"-facilitator-url=testnet=http://fac-shim.x402-system.svc:8080"}]'
+#     "value":"-facilitator-url=base-sepolia=http://fac-shim.x402-system.svc:8080"}]'
 #   kubectl -n x402-system rollout status deploy/x402-filter
 #
-# Modes (the filter only calls /settle; base-sepolia keeps its own facilitator):
+# Modes (set -facilitator-verify=false on the filter: the shim delays /verify too):
 #   kubectl -n x402-system exec fac-shim -- wget -qO- 'localhost:8080/_mode?m=delay&d=3'
 #   m=forward | m=delay&d=SECONDS (the transfer lands, the answer is late) | m=hang
 #   kubectl -n x402-system logs -f fac-shim     # what reached it, when it answered
@@ -33,7 +33,7 @@ spec:
       command: ["python", "-u", "/shim/shim.py"]
       env:
         - name: UPSTREAM
-          value: https://facilitator.testnet.radiustech.xyz
+          value: https://x402.org/facilitator
       ports: [{containerPort: 8080}]
       volumeMounts: [{name: shim, mountPath: /shim}]
       resources:

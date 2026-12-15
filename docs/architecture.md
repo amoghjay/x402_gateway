@@ -4,11 +4,12 @@ x402 payment enforcement in the data plane: a company whose backend already runs
 Kubernetes sells its existing endpoints per call, with **no app code changes and no
 sidecar**. An app team applies one `PaymentPolicy` next to its `HTTPRoute`; from then on
 the route answers 402 until a buyer pays, buyers pay with a signature (no account, no
-API key), and the money lands on Radius. The backend is never changed or restarted.
+API key), and the money lands in the seller's wallet as USDC. The backend is never changed or restarted.
 
 This page is the map: what runs, what each part reads and writes, how a request moves,
 and why the pieces are shaped the way they are. The measurements behind the numbers are
-in [design/request-path-budget.md](design/request-path-budget.md).
+in [history/request-path-budget.md](history/request-path-budget.md), most of them taken on the
+Radius network the project first ran on (retired December 2026).
 
 ## The map
 
@@ -38,7 +39,7 @@ in [design/request-path-budget.md](design/request-path-budget.md).
                                                                          x402-settler (1 replica)
                                                                                  │ /settle
                                                                                  ▼
-                                                                      Radius facilitator ─► SBC on Radius testnet
+                                                                      facilitator ─► USDC on Base Sepolia
 ```
 
 The request path (buyer → Envoy → filter → backend) never calls the facilitator, and the
@@ -55,7 +56,7 @@ are Redis and, on a cache miss, one `balanceOf` read from the RPC.
 | **x402-filter** | `x402-system`, 2 replicas, PDB, system pool | the price table (API watch, one ConfigMap by name), Redis, the RPC on a miss | Redis (nonce, in-flight, balance cache, settle stream) | only the ConfigMap watch (`list/watch`, `resourceNames`) |
 | **Redis** 8.10 | `x402-system`, StatefulSet, 1 replica, AOF `everysec` on a PVC, system pool | — | — | no |
 | **x402-settler** | `x402-system`, 1 replica, system pool | the settle stream, the RPC (`authorizationState`) | `XACK`, the dead-letter stream, in-flight releases | no: a ServiceAccount with no bindings and no token |
-| **Radius facilitator** | hosted by Radius | — | the transfer on chain | — |
+| **facilitator** | hosted by a third party (x402.org for Base Sepolia) | — | the transfer on chain | — |
 | **backend** (httpbin) | `demo`, spot pool | the headers the filter sets | — | — |
 
 ## Three flows
@@ -159,7 +160,7 @@ atomically, and the layout survives a move to Redis Cluster.
   additive, in the schema already.
 - **Settle after the response.** You cannot serve and settle inside the budget (measured
   `/settle`: 0.6–1.1 s). The receipt is the spec's `SettlementResponse` shape with
-  `transaction: ""` and a `pending` extension; radius clients report "paid" on it. This
+  `transaction: ""` and a `pending` extension; clients we tried report "paid" on it. This
   is the project's deliberate deviation, and its thesis.
 - **The nonce is never released.** A refused or failed request costs the buyer a new
   signature, which x402 clients make on every attempt anyway. Replay safety over
@@ -180,7 +181,7 @@ atomically, and the layout survives a move to Redis Cluster.
   and the API server merges; a hand edit to a field it owns is put back, fields it never
   set are left alone, and with no incremental edits there is nothing to drift. If the
   controller is down, the last table and the existing EEPs keep working.
-- **Intent in the CRD, knobs in the controller.** A team writes `network: testnet`,
+- **Intent in the CRD, knobs in the controller.** A team writes `network: base-sepolia`,
   `price`, `payTo`. The chain ID, the token contract, the Envoy timeouts and the filter
   address are the controller's, so a team cannot weaken enforcement from its own
   namespace. The schema (pattern, enum, bounds) refuses mistakes at `kubectl apply`.
@@ -225,15 +226,16 @@ is the demo.
 | `internal/x402/`, `internal/evm/` | V2 wire types, header codecs, EIP-3009 and the local verifier, secp256k1 |
 | `internal/balance/`, `internal/reserve/`, `internal/rdb/` | the balance cache, the Lua reserve/release and the capture stream, Redis client options |
 | `internal/extproc/` | the ext_proc server, both phases |
-| `internal/settle/`, `internal/facilitator/`, `internal/radius/` | the settler, the facilitator client, Radius profiles and the RPC client |
-| `internal/buyer/`, `cmd/x402-buyer/` | our own x402 buyer: signs, pays, drips from the faucet (the done-checks' client) |
+| `internal/settle/`, `internal/facilitator/`, `internal/chain/` | the settler, the facilitator client, network profiles and the RPC client |
+| `internal/buyer/`, `cmd/x402-buyer/` | our own x402 buyer: signs and pays (the done-checks' client) |
 | `cmd/x402-filter/`, `cmd/x402-controller/`, `cmd/x402-settler/` | the three shipped binaries, one Dockerfile |
 | `deploy/k8s/`, `deploy/terraform/` | manifests (apply order in its README), the GKE project |
-| `docs/design/` | the request-path budget and the measurements; the escrow and batch-settlement notes |
+| `docs/design/`, `docs/history/` | running beyond Envoy; the dated record: the request-path budget and its measurements, the load test, the escrow and batch-settlement notes |
 
 ## Status
 
-**Live on GKE against Radius testnet, checked 2026-11-04:**
+**Live on GKE, checked 2026-11-04, on the Radius testnet (since retired; the current
+build charges on Base Sepolia and its live rerun is pending):**
 
 | Check | Result |
 |---|---|
@@ -260,13 +262,13 @@ and claimed the orphan (the one the old pod had sent to `/settle` before dying) 
 expiry was checked before asking the chain. Fixed in #50: a job past `validBefore` is
 checked with `authorizationState` first.
 
-Not yet, as of that check: a second buyer through `radius-cli`, metrics. After M5: the
+Not yet, as of that check: a second buyer, metrics. After M5: the
 hardening backlog (loss limit, metrics, Permit2, TLS on the hop, a receipts endpoint),
 the showcase, and the testnet soak that gates mainnet.
 
 **Since then.** This section records the first live check. Later work has its own
 records: settling while the response is held and the policy routes in the
-[request-path budget](design/request-path-budget.md); metrics, the standalone mode, TLS on
+[request-path budget](history/request-path-budget.md); metrics, the standalone mode, TLS on
 the filter's port and the current state in the [ROADMAP](../ROADMAP.md); and the filter
 behind a Google Cloud load balancer instead of Envoy, where it took a payment on
 2026-12-03, in [ext_proc hosts](design/ext-proc-hosts.md).

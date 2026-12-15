@@ -2,7 +2,7 @@
 
 Drives the gate from inside the cluster with `x402-load` (`cmd/x402-load`) and checks every
 paid request against the chain afterwards. Method and results:
-[docs/design/load-test.md](../../../docs/design/load-test.md).
+[docs/history/load-test.md](../../../docs/history/load-test.md) (first run, on a network since retired).
 
 **It spends test USDC on Base Sepolia and loads the shared public test facilitator.** At the route's
 price of 1 atomic unit, the default paid ramp (5, 10, 15, 20, 30 requests/s, 60 s each,

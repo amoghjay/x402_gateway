@@ -139,7 +139,7 @@ where the route key comes from:
   namespace carries it. On Google Cloud it is set per extension; on Envoy, route metadata
   can be forwarded. Namespaces that carry it must agree, or the request is refused.
 - `host`: the `:authority` header, lower-cased, with the port and a trailing dot dropped.
-  A Radius Platform project has one base URL, so a host maps naturally to a project.
+  A seller with one base URL per product maps a host naturally to a price table entry.
 
 The source is chosen explicitly, never by fallback: a fallback would quietly move a
 misconfigured Envoy onto the `Host` header. A missing key still fails closed with
@@ -244,7 +244,8 @@ The same cluster and Gateway, with the extension now calling this filter
 ([`filter.yaml`](../../tools/spikes/gcp-callout/filter.yaml)): built from the branch of
 #130 (TLS flags; it includes route identity), run with `-route-from=metadata`,
 `-tls-cert`/`-tls-key` on a self-signed certificate, `-prices-dir` with one route priced at
-0.001 SBC on Radius testnet (`Sync`), Redis and the settler beside it. The load balancer's
+0.001 SBC on Radius testnet (`Sync`; that network was retired in December 2026, and
+this run has not been repeated on Base Sepolia), Redis and the settler beside it. The load balancer's
 health check went to the filter's `/healthz` through a `HealthCheckPolicy`.
 
 - **Unpaid request: 402** from the filter, 180 of 180, with the route read from the
@@ -271,7 +272,7 @@ health check went to the filter's `/healthz` through a `HealthCheckPolicy`.
 
 **Not shown by this spike.** HTTPS at the load balancer's front (it listened on plain
 HTTP); a certificate the load balancer validates; more than one paid request, failure
-drills or load; more than one filter replica; a Radius Platform policy route; a
+drills or load; more than one filter replica; a rules policy route; a
 global-external Gateway class.
 
 **Limits found for Google Cloud through GKE Gateway.**
