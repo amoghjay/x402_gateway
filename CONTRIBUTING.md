@@ -28,6 +28,6 @@ CI runs the same checks, plus the Docker Compose smoke tests in
 
 ## Running it
 
-The laptop setup is in the [README](README.md#try-it-on-your-laptop); the cluster setup
+The laptop setup is in the [README](README.md#try-it); the cluster setup
 is in [`deploy/k8s/`](deploy/k8s/README.md). Drill scripts that try to get a response
 without paying are in [`tools/drills/`](tools/drills/README.md).

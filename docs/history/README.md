@@ -17,8 +17,9 @@ These files are kept as they were written. Read them with three things in mind:
 | File | What it records |
 |---|---|
 | [request-path-budget.md](request-path-budget.md) | Why the filter verifies locally and settles while the response is held; the latency measurements; the Sync failure drills on GKE on both networks (2026-11-19, 2026-11-20); the five-route policy exit test (2026-11-23) |
+| [first-live-check.md](first-live-check.md) | The first live check on GKE (2026-11-04), under the original serve-then-settle design |
 | [load-test.md](load-test.md) | The load test method and the first run (2026-12-04): the gate's own 402s to 200 requests/s, and a paid ramp that stopped at the facilitator's limit |
 | [auth-capture.md](auth-capture.md) | Research (2026-10-27): what charging an amount known only after the response would take |
 | [batch-settlement.md](batch-settlement.md) | Research (2026-10-29): what settling many requests as one transfer would take |
 
-What has to be repeated on the current build is step 1 of the [roadmap](../../ROADMAP.md).
+What has and has not been repeated on the current build is in [results.md](../results.md).
