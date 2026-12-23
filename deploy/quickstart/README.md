@@ -2,8 +2,8 @@
 
 Any Kubernetes cluster with [Envoy Gateway](https://gateway.envoyproxy.io). Three
 applies and a policy; about five minutes. Checked on a fresh minikube cluster
-(Kubernetes 1.37, Envoy Gateway v1.9.2) on 2026-12-23, with images built from the same
-commit and loaded locally.
+(Kubernetes 1.37, Envoy Gateway v1.9.2) on 2026-12-23, with the published v0.9.1 images
+and the commands below as written.
 
 ```bash
 # 1. Envoy Gateway: its CRDs, the Gateway API CRDs, and the controller
