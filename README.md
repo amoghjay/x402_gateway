@@ -24,7 +24,8 @@ spec:
 *[`tools/demo/walkthrough.sh`](tools/demo/walkthrough.sh) against a live cluster on Base
 Sepolia, recorded unedited on 2026-12-23.*
 
-This repository is a working demonstration of that idea, on a test network.
+This repository is a working demonstration of that idea, on a test network. The
+one-page version is at [x402.amoghjay.dev](https://x402.amoghjay.dev).
 
 ## The idea
 
