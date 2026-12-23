@@ -1,0 +1,55 @@
+# Publishes a release when a version tag is pushed: multi-arch images on GitHub's
+# container registry, and one install manifest attached to the GitHub release.
+#
+#   git tag -a v0.9.1 -m "..." && git push origin v0.9.1
+#
+# The images are ghcr.io/<owner>/x402-gateway/x402-{filter,controller,settler}:<tag>.
+# The cluster's own images (Artifact Registry, tagged by commit) still come from ci.yml.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # attach install.yaml to the release
+  packages: write # push to ghcr.io
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}/x402-gateway
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # The Dockerfile cross-compiles, so both architectures build without emulation.
+      - name: Build and push the images
+        run: |
+          for binary in x402-filter x402-controller x402-settler; do
+            docker buildx build --push \
+              --platform linux/amd64,linux/arm64 \
+              --build-arg BINARY="$binary" --build-arg VERSION="$TAG" \
+              --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --label "org.opencontainers.image.licenses=Apache-2.0" \
+              -t "$REGISTRY/$binary:$TAG" .
+            echo "Pushed $REGISTRY/$binary:$TAG" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Check a pushed image runs and reports the tag
+        run: test "$(docker run --rm "$REGISTRY/x402-filter:$TAG" -version)" = "$TAG"
+
+      - name: Attach install.yaml to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/release/install-manifest.sh "$REGISTRY" "$TAG" > install.yaml
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+          gh release upload "$TAG" install.yaml --clobber

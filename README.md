@@ -255,11 +255,13 @@ setup is in the [roadmap](ROADMAP.md).
 
 ## Run it yourself
 
-Without Kubernetes: [`deploy/compose/`](deploy/compose/README.md), as above. On GKE:
-[`deploy/terraform/`](deploy/terraform/README.md) builds the GKE project (zonal cluster,
-spot workload pool, Artifact Registry, keyless CI push).
-[`deploy/k8s/`](deploy/k8s/README.md) has the apply order: Envoy Gateway v1.9.2 by Helm,
-then our CRD, Redis, the filter, the controller, the settler and the demo.
+- **On a laptop, no cluster:** [`deploy/compose/`](deploy/compose/README.md), as above.
+- **On any cluster with Envoy Gateway:** [`deploy/quickstart/`](deploy/quickstart/README.md):
+  a Helm install, one `install.yaml` from the latest release, and a policy. Images are
+  published for linux/amd64 and linux/arm64.
+- **The project's own GKE setup:** [`deploy/terraform/`](deploy/terraform/README.md)
+  builds the project (zonal cluster, spot workload pool, Artifact Registry, keyless CI
+  push), and [`deploy/k8s/`](deploy/k8s/README.md) has the apply order.
 
 ## Repository
 
@@ -268,7 +270,7 @@ then our CRD, Redis, the filter, the controller, the settler and the demo.
 | `api/v1alpha1/` | the `PaymentPolicy` type; the CRD is generated into `deploy/k8s/crd/` |
 | `cmd/` | `x402-filter`, `x402-controller`, `x402-settler`, and `x402-buyer` (a test client) |
 | `internal/` | the ext_proc server, the local verifier, the Redis reserve and settle stream, the controller ([map](docs/architecture.md#repository-map)) |
-| `deploy/` | Terraform for GKE, Kubernetes manifests, and `compose/`: the gate with Docker Compose and a plain Envoy |
+| `deploy/` | `quickstart/` for any cluster, `compose/` for a laptop with a plain Envoy, and the project's own GKE setup: Terraform and Kubernetes manifests |
 | `docs/` | [architecture](docs/architecture.md), [running beyond Envoy](docs/design/ext-proc-hosts.md), and the [dated record](docs/history/README.md) of earlier measurements and research |
 | `tools/` | the [demo walkthrough](tools/demo/README.md), [drill scripts](tools/drills/README.md), a [reference-client check](tools/clients/typescript/pay.mjs), GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
 | `legacy/llm-gateway/` | where this started: an app-level pay-per-prompt gateway and the [audit findings](legacy/llm-gateway/REPORT.md) that moved enforcement into the data plane |
