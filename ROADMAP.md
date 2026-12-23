@@ -1,6 +1,6 @@
 # Roadmap to v1.0
 
-**Status (2026-12-14).** The gate charges on Base Sepolia, in Circle's test USDC,
+**Status (2026-12-23).** The gate charges on Base Sepolia, in Circle's test USDC,
 settled through the x402 Foundation's public test facilitator. It holds each paid
 response until its payment has settled.
 
@@ -9,9 +9,12 @@ December 2026. The network, its token and its client were removed from the code 
 2026-12-14, and the policy rules that used to come from Radius's hosted control plane
 are now written on the `PaymentPolicy` itself. What that leaves open:
 
-- **The current build has not been rerun live.** Its unit tests, the controller's
-  API-server tests and the Docker Compose smoke tests pass. The drills and the load test
-  below were run on earlier builds; they have to be repeated on this one.
+- **The current build has taken payments on a laptop, not yet on a cluster.** On
+  2026-12-23 build `a7b6dc9`, run with Docker Compose, served four paid requests on Base
+  Sepolia, refused a replay, and passed the five-route rules check; one of the payments
+  came from the reference TypeScript client (the table is in the [README](README.md)).
+  The drills and the load test below were run on a cluster with earlier builds; they
+  have to be repeated on this one.
 - **Most earlier measurements were taken on the retired network**, some of them on both
   networks. They are kept, dated and labelled, in [docs/history/](docs/history/README.md).
   A number from there is evidence of how the gate behaves, not of how Base performs.
@@ -74,9 +77,15 @@ the facilitator's operators).
 **Exit test.** The drill set passes with no response released unpaid, and the results,
 with the build and date, replace the "rerun pending" rows above.
 
+**So far (2026-12-23).** On a laptop with Docker Compose: a paid request, its replay
+refused, and the five-route rules check with a payment, all on Base Sepolia. The cluster
+run, the drill set and the load test remain.
+
 ### 2. Standard clients, and an install a stranger can follow
 
-- The reference TypeScript, Go and Python clients pay through a real Envoy in CI.
+- The reference TypeScript, Go and Python clients pay through a real Envoy in CI. The
+  TypeScript client (`@x402/fetch` 2.35.0) has paid the gate once by hand, on
+  2026-12-23, with [`tools/clients/typescript/pay.mjs`](tools/clients/typescript/pay.mjs).
 - The 402 names one client and one command that has been run against the gate. Until
   then it says only what any x402 v2 client has to do.
 - Public multi-arch images and one manifest; a Helm chart if time allows.
