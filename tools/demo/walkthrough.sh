@@ -13,6 +13,7 @@
 #   DEMO_PAUSE=3   wait that many seconds between steps instead of for Enter (recordings)
 #   DEMO_KUBE=1    include the kubectl steps (needs access to the cluster)
 #   BASE=http://…  the gateway; the default is the project's demo cluster
+#   URL=http://…   the priced URL; the default is BASE/get
 #
 # Spends 0.002 test USDC per run (one paid call, one replayed signature that pays once).
 # The recording in the README is this script: see tools/demo/README.md.
@@ -21,7 +22,7 @@ set -euo pipefail
 BASE="${BASE:-http://x402-22ade072.nip.io}"
 BUYER="${BUYER:-bin/x402-buyer}"
 POLICY="${POLICY:-deploy/k8s/demo/40-paymentpolicy.yaml}"
-URL="$BASE/get"
+URL="${URL:-$BASE/get}"
 
 bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 run() { printf '\033[2m$ %s\033[0m\n' "$*"; "$@"; }

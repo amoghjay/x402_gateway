@@ -20,5 +20,8 @@ agg --theme github-dark --font-size 15 --last-frame-duration 4 demo.cast docs/as
 
 It needs `kubectl` access to the cluster for the last step, and a funded buyer key
 (`bin/x402-buyer keygen`, then test USDC from https://faucet.circle.com). Against the
-Docker Compose gate, leave `DEMO_KUBE` unset and set `BASE=http://localhost:8080` with
-`URL` paths the compose routes price; the script's default path is the demo cluster's.
+Docker Compose gate, leave `DEMO_KUBE` unset and name the priced route:
+
+```bash
+BASE=http://localhost:8080 URL=http://localhost:8080/anything/paid tools/demo/walkthrough.sh
+```
