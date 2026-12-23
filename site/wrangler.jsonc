@@ -1,0 +1,12 @@
+// Hosts site/dist (run ./build.sh first) as static files on Cloudflare Workers, at
+// x402.amoghjay.dev. There is no Worker script: assets only.
+//
+//   ./build.sh && npx wrangler@latest deploy
+{
+  "name": "x402-gateway-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" },
+  "routes": [{ "pattern": "x402.amoghjay.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

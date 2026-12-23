@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>x402 Gateway</title>
+<meta name="claude:search" content="A one-page pitch for the open-source x402 Gateway: per-request USDC payments enforced at the gateway layer by a filter and a Kubernetes CRD, with no application code changes, portable across gateways and load balancers. It shows a recorded demo on a live cluster, where the same filter has run, how it compares with payment code in a service or a proxy, how it works, and what is built versus planned. A navy sign with a large 402 that turns to 200 on a simulated payment, then a plain sheet of short sections, two tables and one diagram.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Charge per request for any API at the gateway layer. A filter and a CRD, no application code changes, portable across gateways and load balancers. A working demo on Base Sepolia.">
+<meta property="og:title" content="x402 Gateway">
+<meta property="og:description" content="Per-request payments at the gateway layer: a filter and a CRD, no app code changes, portable across gateways and load balancers.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+/* Layout: a signage sheet in blue. One full-bleed navy band carrying a giant 402 that lights up blue as 200 when paid, then an ink-on-cool-paper sheet: wide type, heavy rules, plain rows, no cards. */
+:root {
+  --bg: #eef1f6; --fg: #0b1530; --muted: #55607a; --hair: #c8cfdc;
+  --sign: #0b1b3a; --sign-paid: #1d4ed8; --sign-fg: #ffffff; --sign-dim: #a9b8dc;
+  --blue: #1d4ed8; --blue-soft: #dde6ff;
+  --slab: #060c1a; --slab-fg: #e8eefb; --slab-dim: #8b9cc0; --slab-hair: #22304f; --slab-blue: #8fb0ff; --slab-ok: #7fe0b0;
+  --display: "Archivo", "Arial Black", "Helvetica Neue", sans-serif;
+  --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #080e1c; --fg: #e8edf8; --muted: #9aa7c2; --hair: #25314b;
+  --sign: #111d3d; --sign-paid: #2a57e6;
+  --blue: #8aa9ff; --blue-soft: #16254c;
+  --slab: #050a15;
+  color-scheme: dark } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 17px; line-height: 1.55; padding-bottom: env(safe-area-inset-bottom, 0px); }
+img { max-width: 100%; }
+.wrap { max-width: 72rem; margin: 0 auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3, p, ul, ol, dl, dd, dt { margin: 0; }
+a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+code { font-family: var(--mono); font-size: .86em; }
+
+/* ── the sign ─────────────────────────────── */
+.sign { background: var(--sign); color: var(--sign-fg); padding-top: calc(env(safe-area-inset-top, 0px) + 1.5rem); padding-bottom: 2.75rem; transition: background-color .6s ease; }
+.sign.paid { background: var(--sign-paid); }
+.sign-top { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-family: var(--mono); font-size: .8rem; font-weight: 500; padding-bottom: 1rem; border-bottom: 2px solid var(--sign-fg); }
+.sign-top span + span { color: var(--sign-dim); }
+.sign.paid .sign-top span + span { color: var(--sign-fg); }
+.sign-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 2rem 3rem; align-items: end; padding-top: 1.75rem; }
+@media (max-width: 56rem) { .sign-grid { grid-template-columns: minmax(0, 1fr); } }
+.code { font-family: var(--display); font-stretch: 125%; font-weight: 900; font-size: clamp(6.5rem, 25vw, 19rem); line-height: .78; letter-spacing: -.05em; margin-left: -.04em; font-variant-numeric: tabular-nums; }
+/* Two columns: the numeral must fit its own column, which is a little over half the sheet. */
+@media (min-width: 56rem) { .code { font-size: min(16rem, calc((100vw - 88px) * .235)); } }
+.reason { font-family: var(--display); font-stretch: 110%; font-weight: 700; font-size: clamp(1.4rem, 3.4vw, 2.4rem); line-height: 1.05; margin-top: 1.1rem; }
+.wire { background: var(--slab); color: var(--slab-fg); font-family: var(--mono); font-size: .8rem; line-height: 1.7; min-width: 0; }
+.wire pre { margin: 0; padding: 1rem 1.1rem .6rem; overflow-x: auto; font: inherit; min-height: 15.5rem; }
+.wire .d { color: var(--slab-dim); } .wire .b { color: var(--slab-blue); } .wire .g { color: var(--slab-ok); }
+.wire-foot { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.1rem 1rem; border-top: 1px solid var(--slab-hair); }
+.wire-foot span { color: var(--slab-dim); font-size: .72rem; }
+button.pay { font-family: var(--mono); font-weight: 700; font-size: .85rem; background: var(--sign-fg); color: #0b1b3a; border: 0; padding: .65rem 1rem; cursor: pointer; border-radius: 0; }
+button.pay:hover { background: #dde6ff; }
+
+/* ── sheet ────────────────────────────────── */
+.thesis { font-family: var(--display); font-weight: 600; font-size: clamp(1.5rem, 3.6vw, 2.75rem); line-height: 1.12; letter-spacing: -.015em; text-wrap: balance; max-width: 24ch; }
+.block { padding-top: 4.5rem; display: flex; flex-direction: column; gap: 2rem; min-width: 0; }
+.head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 1rem 3rem; align-items: start; border-top: 3px solid var(--fg); padding-top: 1.1rem; }
+@media (max-width: 56rem) { .head { grid-template-columns: minmax(0, 1fr); } }
+.head.bare { border-top: 0; padding-top: 0; }
+h2 { font-family: var(--display); font-stretch: 112%; font-weight: 800; font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.02; letter-spacing: -.02em; text-wrap: balance; }
+.head p { color: var(--muted); max-width: 40rem; }
+.head p + p { margin-top: .7rem; }
+.aside { color: var(--muted); font-size: .94rem; max-width: 46rem; }
+.links { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; font-family: var(--mono); font-size: .85rem; font-weight: 700; }
+.links a { color: var(--blue); }
+
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem 3rem; }
+.cols.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 56rem) { .cols, .cols.two { grid-template-columns: minmax(0, 1fr); } }
+.cols > div { min-width: 0; }
+.cols h3 { font-family: var(--mono); font-size: .8rem; font-weight: 700; padding-bottom: .6rem; border-bottom: 1px solid var(--fg); margin-bottom: .9rem; }
+.cols h3 b { color: var(--blue); }
+.cols p { font-size: .97rem; }
+.cols ul, .cols ol { padding: 0; list-style: none; display: flex; flex-direction: column; gap: .8rem; font-size: .97rem; }
+.cols ol { counter-reset: n var(--from, 0); }
+.cols ol li { counter-increment: n; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); }
+.cols ol li::before { content: counter(n); font-family: var(--mono); font-weight: 700; color: var(--blue); font-size: .85rem; padding-top: .1rem; }
+.cols li small { display: block; color: var(--muted); font-size: .88rem; line-height: 1.45; }
+.out { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: .55rem 1rem; font-size: .95rem; margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--hair); }
+.out dt { font-family: var(--mono); font-size: .78rem; font-weight: 700; padding-top: .15rem; }
+
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; line-height: 1.45; min-width: 44rem; }
+th, td { text-align: left; vertical-align: top; padding: 1rem 1.1rem; border-top: 1px solid var(--hair); }
+thead th { border-top: 0; font-family: var(--display); font-stretch: 108%; font-weight: 700; font-size: 1.15rem; line-height: 1.15; padding-bottom: 1.1rem; }
+thead th small { display: block; font-family: var(--mono); font-weight: 400; font-size: .74rem; color: var(--muted); margin-top: .4rem; }
+tbody th { font-family: var(--mono); font-size: .78rem; font-weight: 700; width: 13rem; padding-left: 0; padding-top: 1.15rem; }
+thead th:first-child { padding-left: 0; }
+.ours { background: var(--blue-soft); }
+thead .ours { border-top: 3px solid var(--blue); color: var(--blue); }
+tbody tr:last-child td, tbody tr:last-child th { border-bottom: 1px solid var(--hair); }
+table.hosts tbody th { font-family: var(--display); font-stretch: 108%; font-size: 1.1rem; width: 22rem; padding-top: 1rem; }
+table.hosts td small { display: block; color: var(--muted); font-size: .88rem; }
+.mark { font-family: var(--mono); font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.mark.yes { color: var(--blue); }
+.mark.no { color: var(--muted); }
+
+figure { margin: 0; }
+figure svg { display: block; width: 100%; min-width: 46rem; height: auto; font-family: var(--body); }
+figure img.rec { display: block; width: 100%; max-width: 58rem; height: auto; border: 1px solid var(--hair); }
+figcaption { margin-top: .8rem; }
+.n { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+.n-ours { fill: var(--blue-soft); stroke: var(--blue); stroke-width: 2; }
+.t { fill: var(--fg); font-size: 14px; font-weight: 600; text-anchor: middle; }
+.s { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.l { fill: var(--muted); font-size: 10.5px; font-family: var(--mono); }
+.a { stroke: var(--fg); stroke-width: 1.5; fill: none; }
+.band { fill: var(--fg); font-size: 10.5px; font-family: var(--mono); font-weight: 700; }
+.sep { stroke: var(--hair); stroke-width: 1; }
+
+.nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem 2rem; }
+@media (max-width: 56rem) { .nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.nums b { display: block; font-family: var(--display); font-stretch: 112%; font-weight: 800; font-size: clamp(1.7rem, 3.6vw, 2.6rem); line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.nums span { display: block; margin-top: .5rem; font-size: .9rem; color: var(--muted); max-width: 16rem; }
+
+footer { border-top: 3px solid var(--fg); margin-top: 4.5rem; padding-block: 1.25rem 3rem; font-family: var(--mono); font-size: .76rem; line-height: 1.8; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .sign { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="sign" id="sign">
+  <div class="wrap">
+    <div class="sign-top"><span>x402 GATEWAY</span><span>open source · payments at the gateway layer</span></div>
+    <div class="sign-grid">
+      <div>
+        <div class="code" id="code" aria-live="polite">402</div>
+        <h1 class="reason" id="reason">Payment Required</h1>
+      </div>
+      <div class="wire">
+<pre id="wire"><span class="d"># the API's team applies one policy next to a route</span>
+<span class="b">kind</span>: PaymentPolicy
+<span class="b">spec</span>:
+  <span class="b">targetRef</span>: {name: reports}
+  <span class="b">network</span>: base-sepolia
+  <span class="b">price</span>: "1000"            <span class="d"># 0.001 USDC</span>
+  <span class="b">payTo</span>: "0x2a52…BfBe4"
+
+<span class="d">&gt;</span> GET /reports
+<span class="b">&lt; 402 Payment Required</span>
+<span class="d">&lt; PAYMENT-REQUIRED: price, token, where to pay</span>
+</pre>
+        <div class="wire-foot"><button class="pay" id="pay" type="button">Pay 0.001 and retry</button><span>Simulated here. The recording below is the real one.</span></div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section class="block" style="padding-top:3.5rem">
+  <p class="thesis">Charge per request for any API, at the gateway. No app code changes.</p>
+  <div class="head bare">
+    <p style="color:var(--fg);max-width:36rem">A filter and a Kubernetes CRD put a route behind x402 payments in USDC. The gateway asks for the payment, checks it and settles it. The service behind it is not changed, rebuilt or restarted, and the same filter runs behind more than one gateway or load balancer.</p>
+    <div>
+      <p>Built for callers that are AI agents with a wallet and no account, API key or subscription. x402 lets an API answer with HTTP 402 and a price; the caller signs a stablecoin payment and retries.</p>
+      <p class="links" style="margin-top:1rem"><a href="https://github.com/amoghjay/x402_gateway">Code on GitHub</a><a href="https://github.com/amoghjay/x402_gateway/blob/main/deploy/quickstart/README.md">Install in five minutes</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>It works. This is a live cluster.</h2>
+    <div><p>The walkthrough script from the repository, run against a cluster on Base Sepolia and recorded unedited on 23 December 2026.</p></div>
+  </div>
+  <figure>
+    <img class="rec" src="demo.gif" width="920" height="777" loading="lazy" alt="Terminal recording against the live cluster. The PaymentPolicy is shown. A request with no payment gets 402 with the price. The buyer pays 0.001 USDC and gets 200 with a Base Sepolia transaction; the service sees the payer's address. The same signed payment sent twice is served once, then refused as already used. A route with no policy answers 200. The policy is deleted and the route is free; it is applied again and the route answers 402.">
+    <figcaption class="aside">A 402, a paid request settled on chain, a replay refused, then the policy deleted and re-applied. Nothing restarts.</figcaption>
+  </figure>
+  <div class="nums">
+    <div><b>0</b><span>responses served unpaid, across every drill run that day</span></div>
+    <div><b>1 of 12</b><span>copies of one signed payment, sent at once, was served</span></div>
+    <div><b>20 of 20</b><span>paid requests in a row settled and served, for exactly 20 prices</span></div>
+    <div><b>575 ms</b><span>median time a paid response is held while it settles on chain, n=21</span></div>
+  </div>
+  <p class="aside">Two filter replicas on GKE. Redis was killed and a filter pod deleted under paid traffic: every charge was matched by a response, and callers who got an error were not charged. A standard client, the reference TypeScript <code>@x402/fetch</code>, paid it unmodified. <a href="https://github.com/amoghjay/x402_gateway/blob/main/docs/results.md">Full results, and what has not been run</a>.</p>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>A filter and a CRD are the whole interface.</h2>
+    <div><p>Every request to a service already passes through a gateway. Putting the payment there gives one enforcement point for every service, in any language.</p></div>
+  </div>
+  <div class="cols">
+    <div><h3><b>1</b> · PRICE A ROUTE</h3><p>The team that owns the API applies a <code>PaymentPolicy</code> naming its route, a price and a wallet. The route starts answering 402. Delete the policy and it is free again.</p></div>
+    <div><h3><b>2</b> · THE CALLER PAYS</h3><p>The caller signs a payment for that exact price and retries. It needs no gas and no account, only a funded wallet.</p></div>
+    <div><h3><b>3</b> · SETTLE, THEN SERVE</h3><p>The gateway holds the service's response until the payment has settled on chain, then releases it with the transaction. The service sees who paid in one header.</p></div>
+  </div>
+  <p class="aside">A policy can carry ordered rules instead of one price: leave some paths free, deny others, rate-limit, give a free quota before charging, or treat a bot with a verified signature differently.</p>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>Not tied to one gateway.</h2>
+    <div><p>The filter is a small gRPC service that speaks the external-processing protocol, <code>ext_proc</code>: a proxy sends it a request's headers and waits for a verdict, then does the same with the response's. Envoy Gateway is the first host. It is not the only thing that speaks the protocol.</p></div>
+  </div>
+  <div class="scroll">
+    <table class="hosts">
+      <tbody>
+        <tr><th>Envoy Gateway on Kubernetes</th><td><span class="mark yes">DRILLED</span></td><td>The full drill set on GKE, 23 December 2026.</td></tr>
+        <tr><th>Any cluster with Envoy Gateway</th><td><span class="mark yes">PAID</span></td><td>One install manifest and published images; a paid request on a fresh cluster.</td></tr>
+        <tr><th>Plain Envoy, no Kubernetes</th><td><span class="mark yes">PAID</span></td><td>Docker Compose on a laptop; tested on every change.</td></tr>
+        <tr><th>Google Cloud Application Load Balancer</th><td><span class="mark yes">PAID ONCE</span></td><td>Through GKE Gateway: one paid request with the response held until it settled. <small>3 December 2026, on an earlier build; not yet a supported setup.</small></td></tr>
+        <tr><th>kgateway, agentgateway</th><td><span class="mark no">UNTESTED</span></td><td>Both call <code>ext_proc</code> services. Next on the list.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="aside">Chain, token and facilitator are one profile in the code, so a new network is an addition around the same payment logic. Today there is one: Base Sepolia.</p>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>Three places to put payment.</h2>
+    <div><p>Payment code inside a service works, and for one small service it is the simplest choice. The trouble starts with the second service, the second replica and the second team.</p></div>
+  </div>
+  <div class="scroll">
+    <table>
+      <thead><tr>
+        <th></th>
+        <th>In the service<small>an SDK or middleware in app code</small></th>
+        <th>A payment proxy<small>one extra container in front</small></th>
+        <th class="ours">In the gateway<small>this project</small></th>
+      </tr></thead>
+      <tbody>
+        <tr><th>TO START CHARGING</th><td>Change code, add a dependency, redeploy. Repeat for each service.</td><td>Deploy the proxy and route traffic through it.</td><td class="ours">Apply one policy. No build, no redeploy, no restart.</td></tr>
+        <tr><th>LANGUAGES</th><td>Needs an SDK for each one you use.</td><td>Any.</td><td class="ours">Any. The service never sees the payment.</td></tr>
+        <tr><th>ONE PAYMENT, TWO REPLICAS</th><td>Each replica accepts it unless every service adds shared state.</td><td>The open-source ones I read keep replay state in one instance's memory.</td><td class="ours">Refused. One atomic record in Redis is shared by every replica.</td></tr>
+        <tr><th>WHEN PAYMENT CODE FAILS</th><td>Depends on each service's error handling.</td><td>The proxy is a single point of failure.</td><td class="ours">Fails closed. A stuck filter is an error to the caller, never a free response.</td></tr>
+        <tr><th>WHAT YOU RUN</th><td>Nothing extra.</td><td>One container.</td><td class="ours">A filter, a controller and Redis, beside a gateway you already have.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="aside">The last row is the trade. With one service and one replica, middleware is less to operate. The gateway earns its place when several teams, services and replicas need the same guarantees without each one building them.</p>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>The gateway consults the filter twice.</h2>
+    <div><p>Once with the request's headers, once with the response's. The filter never sees a body, and the cluster holds no private keys: callers sign, and a facilitator submits the transfer.</p></div>
+  </div>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 900 338" role="img" aria-label="System diagram. An app team applies a PaymentPolicy. The controller turns it into route configuration and a price table for the gateway. A caller reaches the gateway, which consults the x402 filter over ext_proc. The filter uses Redis for atomic reservation and a facilitator to verify and settle on chain. The service is unchanged.">
+      <defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z" fill="context-stroke"/></marker></defs>
+      <text class="band" x="20" y="14">CONFIGURATION</text>
+      <rect class="n" x="20" y="26" width="170" height="54"/><text class="t" x="105" y="49">PaymentPolicy</text><text class="s" x="105" y="66">applied by the API's team</text>
+      <path class="a" d="M190 53 H297" marker-end="url(#ar)"/><text class="l" x="224" y="45">watch</text>
+      <rect class="n-ours" x="300" y="26" width="200" height="54"/><text class="t" x="400" y="49">x402-controller</text><text class="s" x="400" y="66">validates, writes config</text>
+      <path class="a" d="M400 80 V133" marker-end="url(#ar)"/><text class="l" x="412" y="112">route config + price table</text>
+      <line class="sep" x1="20" y1="102" x2="290" y2="102"/><line class="sep" x1="620" y1="102" x2="880" y2="102"/>
+      <text class="band" x="20" y="124">REQUEST PATH</text>
+      <rect class="n" x="20" y="136" width="150" height="60"/><text class="t" x="95" y="162">Caller or agent</text><text class="s" x="95" y="179">signs, holds the wallet</text>
+      <path class="a" d="M173 166 H297" marker-start="url(#ar)" marker-end="url(#ar)"/><text class="l" x="188" y="156">402 · pay · 200</text>
+      <rect class="n" x="300" y="136" width="200" height="60"/><text class="t" x="400" y="162">Gateway or load balancer</text><text class="s" x="400" y="179">holds the response</text>
+      <path class="a" d="M500 166 H717" marker-end="url(#ar)"/><text class="l" x="530" y="156">only verified requests</text>
+      <rect class="n" x="720" y="136" width="160" height="60"/><text class="t" x="800" y="162">Your service</text><text class="s" x="800" y="179">unchanged</text>
+      <path class="a" d="M400 199 V265" marker-start="url(#ar)" marker-end="url(#ar)"/><text class="l" x="412" y="236">ext_proc · headers only</text>
+      <rect class="n" x="20" y="268" width="160" height="60"/><text class="t" x="100" y="294">Redis</text><text class="s" x="100" y="311">shared by every replica</text>
+      <path class="a" d="M300 298 H183" marker-end="url(#ar)"/><text class="l" x="196" y="288">atomic reserve</text>
+      <rect class="n-ours" x="300" y="268" width="200" height="60"/><text class="t" x="400" y="294">x402-filter</text><text class="s" x="400" y="311">2+ replicas, no private keys</text>
+      <path class="a" d="M500 298 H557" marker-end="url(#ar)"/>
+      <rect class="n" x="560" y="268" width="140" height="60"/><text class="t" x="630" y="294">Facilitator</text><text class="s" x="630" y="311">verify + settle</text>
+      <path class="a" d="M700 298 H737" marker-end="url(#ar)"/>
+      <rect class="n" x="740" y="268" width="140" height="60"/><text class="t" x="810" y="294">Chain</text><text class="s" x="810" y="311">Base</text>
+    </svg>
+    </div>
+  </figure>
+  <div class="cols two">
+    <div>
+      <h3>BEFORE YOUR SERVICE IS CALLED</h3>
+      <ol>
+        <li><span>No payment: answer 402 with the route's price. The service is never contacted.</span></li>
+        <li><span>Check the signature and the payer's balance, then reserve the payment in Redis in one atomic step. A reused signature, or a balance already spoken for, is refused.</span></li>
+        <li><span>Ask the facilitator to verify, then forward the request with <code>x-x402-payer</code> added.</span></li>
+      </ol>
+    </div>
+    <div>
+      <h3>AFTER IT ANSWERS, BEFORE THE CALLER SEES IT</h3>
+      <ol style="--from:3">
+        <li><span>Hold the response and settle the payment on chain. The verdict decides what the caller receives:</span></li>
+      </ol>
+      <dl class="out">
+        <dt>SETTLED</dt><dd>Release the response with the transaction.</dd>
+        <dt>REFUSED</dt><dd>A 402 replaces the response. Nobody is charged.</dd>
+        <dt>UNCLEAR</dt><dd>Ask the chain. Still unclear: 503, and the payment is recorded for follow-up.</dd>
+      </dl>
+    </div>
+  </div>
+  <p class="aside">A broken policy makes its route answer 503, never free. If Redis, the chain or the facilitator is unreachable, the caller gets a retryable error and is not charged.</p>
+</section>
+
+<section class="block">
+  <div class="head">
+    <h2>A working demo, on a test network.</h2>
+    <div><p>Early-stage and testnet-only today. The first column has been run; the other two are plans, not shipped features.</p></div>
+  </div>
+  <div class="cols">
+    <div><h3><b>TODAY</b></h3><ul>
+      <li>The gate on Envoy Gateway<small>drilled on a live cluster</small></li>
+      <li>Rules on the policy<small>charge, allow, deny, quotas, rate limits, bot signatures</small></li>
+      <li>Three ways to run it<small>Docker Compose, any cluster from one manifest, the project's GKE setup</small></li>
+      <li>Base Sepolia, USDC<small>through the x402 Foundation's test facilitator</small></li>
+    </ul></div>
+    <div><h3><b>NEXT</b></h3><ul>
+      <li>Base mainnet<small>needs a facilitator that takes an account; then a canary on one route</small></li>
+      <li>More hosts<small>Google Cloud as a supported setup; kgateway and agentgateway</small></li>
+      <li>The remaining drills and a load test<small>facilitator faults and a hard kill, on the current build</small></li>
+      <li>A side-by-side benchmark<small>against single-container payment gateways</small></li>
+    </ul></div>
+    <div><h3><b>IDEAS</b></h3><ul>
+      <li>MPP beside x402<small>Stripe and Tempo's protocol on the same 402</small></li>
+      <li>More chains<small>Arc through Circle's facilitator; Polygon, Arbitrum</small></li>
+      <li>A faster settle<small>the gate submits the settlement itself, to shorten the hold</small></li>
+    </ul></div>
+  </div>
+  <p class="aside">One known failure case: if a filter pod is killed outright mid-settlement, a caller can be charged and get a 503. Those payments are recorded and listed for refund.</p>
+</section>
+
+<footer>
+  <div>CODE <a href="https://github.com/amoghjay/x402_gateway">github.com/amoghjay/x402_gateway</a> · <a href="https://github.com/amoghjay/x402_gateway/releases/latest">latest release</a> · <a href="https://github.com/amoghjay/x402_gateway/blob/main/docs/architecture.md">architecture</a> · <a href="https://github.com/amoghjay/x402_gateway/blob/main/docs/results.md">results</a></div>
+  <div>READING <a href="https://github.com/x402-foundation/x402">x402</a> · <a href="https://docs.cloud.google.com/kubernetes-engine/docs/how-to/configure-gke-service-extensions">GKE Service Extensions</a> · <a href="https://kgateway.dev/docs/traffic-management/extproc">kgateway external processing</a> · <a href="https://github.com/lukaszraczylo/traefik-x402">traefik-x402</a></div>
+  <div>Built by Amogh Jay · Apache-2.0</div>
+</footer>
+
+</main>
+
+<script>
+(function () {
+  var sign = document.getElementById('sign'), code = document.getElementById('code'),
+      reason = document.getElementById('reason'), wire = document.getElementById('wire'),
+      btn = document.getElementById('pay');
+  if (!sign || !btn) return;
+  var base = wire.innerHTML, timers = [], paid = false;
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var steps = [
+    '\n<span class="d">&gt;</span> GET /reports',
+    '\n<span class="d">&gt; PAYMENT-SIGNATURE: signed transfer, 0.001 USDC</span>',
+    '\n<span class="d">  gate   verify · reserve</span>',
+    '\n<span class="d">  api    200, response held</span>',
+    '\n<span class="d">  gate   settled on chain, release</span>',
+    '\n<span class="g">&lt; 200 OK</span>',
+    '\n<span class="d">&lt; PAYMENT-RESPONSE: { "transaction": "0x9f3c…" }</span>'
+  ];
+  function done() { sign.classList.add('paid'); code.textContent = '200'; reason.textContent = 'OK. Paid, settled, served.'; btn.textContent = 'Reset'; btn.disabled = false; paid = true; }
+  function reset() { timers.forEach(clearTimeout); timers = []; wire.innerHTML = base; sign.classList.remove('paid'); code.textContent = '402'; reason.textContent = 'Payment Required'; btn.textContent = 'Pay 0.001 and retry'; paid = false; }
+  btn.addEventListener('click', function () {
+    if (paid) { reset(); return; }
+    btn.disabled = true;
+    if (still) { wire.innerHTML = base + steps.join(''); done(); return; }
+    steps.forEach(function (s, i) {
+      timers.push(setTimeout(function () {
+        wire.innerHTML += s;
+        if (i === steps.length - 2) done();
+      }, 320 * (i + 1)));
+    });
+  });
+})();
+</script>
+
+</body>
+</html>
