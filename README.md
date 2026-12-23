@@ -1,8 +1,9 @@
-# x402 Gateway: payment enforcement in the data plane
+# x402 Gateway
 
-An Envoy `ext_proc` filter and a Kubernetes `PaymentPolicy` CRD that put **any HTTP
-route** behind [x402](https://github.com/x402-foundation/x402) per-request payments in
-USDC, with **zero changes to the backend**.
+**Charge for any HTTP route from the gateway, not the app.** An Envoy `ext_proc` filter
+and a Kubernetes `PaymentPolicy` put a route behind
+[x402](https://github.com/x402-foundation/x402) per-request payments in USDC. The backend
+does not change, and no response leaves until its payment has settled on chain.
 
 ```yaml
 apiVersion: x402.dev/v1alpha1
@@ -15,46 +16,50 @@ spec:
   payTo: "0x2a52…BfBe4"
 ```
 
-`kubectl apply` it and the route answers `402 Payment Required`. A buyer signs, retries,
-and gets a `200`. `kubectl delete` it and the route is free again. The backend pod never
-restarts, and it learns who paid from one request header.
+![The walkthrough on a live cluster: a 402, a paid request settled on chain, a replay refused, the policy deleted and re-applied](docs/assets/demo.gif)
 
-**Status (2026-12-23): Base Sepolia, testnet only.** The project was built and measured
-on the Radius network, which was retired in December 2026; the code now charges on Base
-Sepolia, in Circle's test USDC, through the x402 Foundation's public test facilitator.
-The current build was rerun on 2026-12-23 on GKE with Envoy Gateway and two filter
-replicas (images `b5c7432b8b4a`):
+*[`tools/demo/walkthrough.sh`](tools/demo/walkthrough.sh) against the demo cluster on
+Base Sepolia, unedited, 2026-12-23.*
 
-| Check, on GKE (2026-12-23, Base Sepolia) | Result |
+`kubectl apply` the policy and the route answers `402 Payment Required`. A buyer signs,
+retries, and gets a `200`. `kubectl delete` it and the route is free again. The backend
+pod never restarts, and it learns who paid from one request header.
+
+## What has been shown
+
+On GKE with Envoy Gateway and two filter replicas, on Base Sepolia, 2026-12-23
+([v0.9.0](https://github.com/amoghjay/x402_gateway/releases/tag/v0.9.0), images
+`b5c7432b8b4a`):
+
+| Check | Result |
 |---|---|
 | the five policy rules, a payment and its replay ([`rules.sh all`](tools/drills/rules.sh)) | 8 of 8 checks pass |
 | one signed payment sent 12 times at once | one 200, eleven 402; one price spent |
 | a payment already settled outside the gate, sent through it | 402 |
 | 20 paid requests, one after another | 20 settled and served; exactly 0.020 USDC spent |
-| what the gate added to those (n=21) | before the backend, with the facilitator's `/verify`: 138 ms at the median; response held for settlement: 575 ms at the median, 781 ms at p90, 1,057 ms at most |
+| what the gate added to those (n=21) | 138 ms before the backend at the median, with the facilitator's `/verify`; the response held 575 ms at the median for settlement, 781 ms at p90 |
 | Redis killed during 15 paid requests | 5 served and charged, 10 answered 503 and not charged |
 | a filter pod deleted during 15 paid requests | 15 served and charged |
-| pay with the reference TypeScript client, `@x402/fetch` 2.35.0 | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0x7e3e18a3325f1e8f338ace3fd0c0f7af08e566ba334ba0a7c776706c0800ede5)) |
-| the buyer's balance over the whole run | down by 0.043 USDC: the 42 paid responses, and the one payment settled outside the gate on purpose |
+| the reference TypeScript client, `@x402/fetch` 2.35.0 | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0x7e3e18a3325f1e8f338ace3fd0c0f7af08e566ba334ba0a7c776706c0800ede5)) |
 
-No request was served unpaid and none was charged without a response. One finding: after
-the Redis kill, the settler listed one payment as charged without a confirmed delivery
-although the totals show it was served, so that list can over-report after a Redis outage.
+No request was served unpaid and none was charged without a response. Over the whole run
+the buyer's balance fell by 0.043 USDC: the 42 paid responses, and the one payment
+settled outside the gate on purpose.
 
-Not rerun on this build: a slow, hung or unreachable facilitator, a filter pod killed
-outright mid-settle, and the load test. Those results, and everything else below dated
-before 2026-12-14, are from earlier builds and say on which network they were measured;
-the full record is in [docs/history/](docs/history/README.md). The same build also ran
-with Docker Compose on a laptop the same day (a paid request, its replay refused, the
-rules check, the reference client). What is left is in the [roadmap](ROADMAP.md).
+**Status: testnet only.** One network today, Base Sepolia, in Circle's test USDC, through
+the x402 Foundation's public test facilitator. What this build has not shown:
 
-| Check, on GKE with Envoy Gateway (2026-11-04, retired network) | Result |
-|---|---|
-| `kubectl apply` a PaymentPolicy → 402 | 0.34–0.39 s |
-| pay with an EIP-3009 signature → 200 | the backend sees `X-X402-Payer` |
-| replay the same signature | 402 `payment_already_used` |
-| 10 concurrent payments against a balance worth 5 | exactly 5 served and settled |
-| `kubectl delete` the policy → free | ≤ 0.21 s |
+- A slow, hung or unreachable facilitator, a filter pod killed outright mid-settle, and
+  the load test have not been rerun on it. Earlier builds passed them on the Radius
+  network, where the project was first built and which was retired in December 2026;
+  those records are dated and kept in [docs/history/](docs/history/README.md).
+- After the Redis kill, the settler listed one payment as charged without a confirmed
+  delivery although the totals show it was served. That list can over-report after a
+  Redis outage.
+- Anything in this README dated before 2026-12-14 was measured on an earlier build, and
+  says on which network.
+
+What is left before v1.0 is in the [roadmap](ROADMAP.md).
 
 ## Try it on your laptop
 
@@ -265,7 +270,7 @@ then our CRD, Redis, the filter, the controller, the settler and the demo.
 | `internal/` | the ext_proc server, the local verifier, the Redis reserve and settle stream, the controller ([map](docs/architecture.md#repository-map)) |
 | `deploy/` | Terraform for GKE, Kubernetes manifests, and `compose/`: the gate with Docker Compose and a plain Envoy |
 | `docs/` | [architecture](docs/architecture.md), [running beyond Envoy](docs/design/ext-proc-hosts.md), and the [dated record](docs/history/README.md) of earlier measurements and research |
-| `tools/` | the demo walkthrough, [drill scripts](tools/drills/README.md), a [reference-client check](tools/clients/typescript/pay.mjs), GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
+| `tools/` | the [demo walkthrough](tools/demo/README.md), [drill scripts](tools/drills/README.md), a [reference-client check](tools/clients/typescript/pay.mjs), GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
 | `legacy/llm-gateway/` | where this started: an app-level pay-per-prompt gateway and the [audit findings](legacy/llm-gateway/REPORT.md) that moved enforcement into the data plane |
 
 ## Development
