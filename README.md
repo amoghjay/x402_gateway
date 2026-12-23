@@ -21,23 +21,32 @@ restarts, and it learns who paid from one request header.
 
 **Status (2026-12-23): Base Sepolia, testnet only.** The project was built and measured
 on the Radius network, which was retired in December 2026; the code now charges on Base
-Sepolia through the x402 Foundation's public test facilitator. The current build
-(`a7b6dc9`) was run with Docker Compose on a laptop on 2026-12-23 and took real test
-payments:
+Sepolia, in Circle's test USDC, through the x402 Foundation's public test facilitator.
+The current build was rerun on 2026-12-23 on GKE with Envoy Gateway and two filter
+replicas (images `b5c7432b8b4a`):
 
-| Check, Docker Compose on a laptop (2026-12-23, Base Sepolia) | Result |
+| Check, on GKE (2026-12-23, Base Sepolia) | Result |
 |---|---|
-| pay `/anything/paid` with the repo's buyer | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0xa4e045184e57e6f4a2c5d59c75f4d36ccd5ae6f9afbcf1cbcda16e4941531e67)); the backend sees `X-X402-Payer` |
-| send a used payment again | 402 `payment_already_used` |
 | the five policy rules, a payment and its replay ([`rules.sh all`](tools/drills/rules.sh)) | 8 of 8 checks pass |
-| pay with the reference TypeScript client, `@x402/fetch` 2.35.0 | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0x5e2306973ac83a7eb8e04368fbab0b6bda8477330733ad52ece0ad2941cd24aa)) |
-| the buyer's balance afterwards | down by exactly the four payments served, 0.004 USDC |
+| one signed payment sent 12 times at once | one 200, eleven 402; one price spent |
+| a payment already settled outside the gate, sent through it | 402 |
+| 20 paid requests, one after another | 20 settled and served; exactly 0.020 USDC spent |
+| what the gate added to those (n=21) | before the backend, with the facilitator's `/verify`: 138 ms at the median; response held for settlement: 575 ms at the median, 781 ms at p90, 1,057 ms at most |
+| Redis killed during 15 paid requests | 5 served and charged, 10 answered 503 and not charged |
+| a filter pod deleted during 15 paid requests | 15 served and charged |
+| pay with the reference TypeScript client, `@x402/fetch` 2.35.0 | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0x7e3e18a3325f1e8f338ace3fd0c0f7af08e566ba334ba0a7c776706c0800ede5)) |
+| the buyer's balance over the whole run | down by 0.043 USDC: the 42 paid responses, and the one payment settled outside the gate on purpose |
 
-That is four payments on one machine, not a drill set or a load test. The current build
-has **not yet been rerun on a cluster**: the Kubernetes results below are from earlier
-builds and say on which network they were measured. The full record is in
-[docs/history/](docs/history/README.md), and the cluster rerun is step 1 of the
-[roadmap](ROADMAP.md).
+No request was served unpaid and none was charged without a response. One finding: after
+the Redis kill, the settler listed one payment as charged without a confirmed delivery
+although the totals show it was served, so that list can over-report after a Redis outage.
+
+Not rerun on this build: a slow, hung or unreachable facilitator, a filter pod killed
+outright mid-settle, and the load test. Those results, and everything else below dated
+before 2026-12-14, are from earlier builds and say on which network they were measured;
+the full record is in [docs/history/](docs/history/README.md). The same build also ran
+with Docker Compose on a laptop the same day (a paid request, its replay refused, the
+rules check, the reference client). What is left is in the [roadmap](ROADMAP.md).
 
 | Check, on GKE with Envoy Gateway (2026-11-04, retired network) | Result |
 |---|---|
