@@ -19,12 +19,24 @@ spec:
 and gets a `200`. `kubectl delete` it and the route is free again. The backend pod never
 restarts, and it learns who paid from one request header.
 
-**Status (2026-12-14): Base Sepolia, testnet only.** The project was built and measured
+**Status (2026-12-23): Base Sepolia, testnet only.** The project was built and measured
 on the Radius network, which was retired in December 2026; the code now charges on Base
-Sepolia through the x402 Foundation's public test facilitator. The current build passes
-its unit, API-server and Compose tests and has **not yet been rerun live**. The results
-quoted below are from earlier builds and say on which network they were measured; the
-full record is in [docs/history/](docs/history/README.md), and the rerun is step 1 of the
+Sepolia through the x402 Foundation's public test facilitator. The current build
+(`a7b6dc9`) was run with Docker Compose on a laptop on 2026-12-23 and took real test
+payments:
+
+| Check, Docker Compose on a laptop (2026-12-23, Base Sepolia) | Result |
+|---|---|
+| pay `/anything/paid` with the repo's buyer | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0xa4e045184e57e6f4a2c5d59c75f4d36ccd5ae6f9afbcf1cbcda16e4941531e67)); the backend sees `X-X402-Payer` |
+| send a used payment again | 402 `payment_already_used` |
+| the five policy rules, a payment and its replay ([`rules.sh all`](tools/drills/rules.sh)) | 8 of 8 checks pass |
+| pay with the reference TypeScript client, `@x402/fetch` 2.35.0 | 200, settled on chain ([transaction](https://sepolia.basescan.org/tx/0x5e2306973ac83a7eb8e04368fbab0b6bda8477330733ad52ece0ad2941cd24aa)) |
+| the buyer's balance afterwards | down by exactly the four payments served, 0.004 USDC |
+
+That is four payments on one machine, not a drill set or a load test. The current build
+has **not yet been rerun on a cluster**: the Kubernetes results below are from earlier
+builds and say on which network they were measured. The full record is in
+[docs/history/](docs/history/README.md), and the cluster rerun is step 1 of the
 [roadmap](ROADMAP.md).
 
 | Check, on GKE with Envoy Gateway (2026-11-04, retired network) | Result |
@@ -56,8 +68,15 @@ Pointing it at your own API is two lines in `.env` and a route per price; the
 [compose README](deploy/compose/README.md#use-it-with-your-api) has the steps.
 
 The 402 is plain x402 v2 (`exact`, EIP-3009), so any v2 client should be able to pay it.
-Tested so far: the repo's own buyer. The reference x402 clients are step 2 of the
-roadmap.
+Tested so far: the repo's own buyer, and the reference TypeScript client
+(`@x402/fetch` 2.35.0), run by hand from [`tools/clients/typescript/`](tools/clients/typescript/pay.mjs):
+
+```bash
+cd tools/clients/typescript && npm install
+node pay.mjs ~/.x402/buyer-base-sepolia.key http://localhost:8080/anything/paid   # status 200, and the receipt
+```
+
+The reference Go and Python clients, and all three in CI, are step 2 of the roadmap.
 
 ## Why the data plane forces the design
 
@@ -237,7 +256,7 @@ then our CRD, Redis, the filter, the controller, the settler and the demo.
 | `internal/` | the ext_proc server, the local verifier, the Redis reserve and settle stream, the controller ([map](docs/architecture.md#repository-map)) |
 | `deploy/` | Terraform for GKE, Kubernetes manifests, and `compose/`: the gate with Docker Compose and a plain Envoy |
 | `docs/` | [architecture](docs/architecture.md), [running beyond Envoy](docs/design/ext-proc-hosts.md), and the [dated record](docs/history/README.md) of earlier measurements and research |
-| `tools/` | the demo walkthrough, [drill scripts](tools/drills/README.md), GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
+| `tools/` | the demo walkthrough, [drill scripts](tools/drills/README.md), a [reference-client check](tools/clients/typescript/pay.mjs), GKE pause/resume, and the Google Cloud [spike](tools/spikes/gcp-callout/) |
 | `legacy/llm-gateway/` | where this started: an app-level pay-per-prompt gateway and the [audit findings](legacy/llm-gateway/REPORT.md) that moved enforcement into the data plane |
 
 ## Development
