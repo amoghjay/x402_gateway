@@ -29,8 +29,8 @@ resource "google_compute_subnetwork" "gke" {
   private_ip_google_access = true
 }
 
-# Private nodes need a way out for everything else: Docker Hub pulls, the Radius
-# facilitator, the Radius RPC. Cloud NAT gives them egress without inbound exposure.
+# Private nodes need a way out for everything else: Docker Hub pulls, the
+# facilitator, the chain RPC. Cloud NAT gives them egress without inbound exposure.
 resource "google_compute_router" "nat" {
   name    = "x402-nat"
   region  = var.region
