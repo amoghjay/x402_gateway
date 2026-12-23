@@ -121,6 +121,27 @@ figcaption { margin-top: .8rem; }
 .nums b { display: block; font-family: var(--display); font-stretch: 112%; font-weight: 800; font-size: clamp(1.7rem, 3.6vw, 2.6rem); line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .nums span { display: block; margin-top: .5rem; font-size: .9rem; color: var(--muted); max-width: 16rem; }
 
+
+/* ── phones: tables stack instead of scrolling sideways ── */
+@media (max-width: 44rem) {
+  table { min-width: 0; }
+  table.hosts, table.hosts tbody, table.hosts tr, table.hosts th, table.hosts td { display: block; width: auto; }
+  table.hosts tr { border-top: 1px solid var(--hair); padding: 1rem 0; }
+  table.hosts tr:last-child { border-bottom: 1px solid var(--hair); }
+  table.hosts th, table.hosts td { border: 0 !important; padding: 0; }
+  table.hosts td { margin-top: .35rem; }
+  table.cmp, table.cmp tbody, table.cmp tr, table.cmp th, table.cmp td { display: block; width: auto; }
+  table.cmp thead { display: none; }
+  table.cmp tr { border-top: 1px solid var(--fg); padding: 1rem 0 .4rem; }
+  table.cmp th, table.cmp td { border: 0 !important; }
+  table.cmp tbody th { padding: 0 0 .6rem; }
+  table.cmp td { padding: .6rem .8rem; margin-bottom: .4rem; }
+  table.cmp td::before { content: attr(data-l); display: block; font-family: var(--mono); font-size: .72rem; font-weight: 700; color: var(--muted); margin-bottom: .2rem; }
+  table.cmp td.ours::before { color: var(--blue); }
+  table.cmp td:not(.ours) { padding-left: 0; }
+  figure img.rec { width: 46rem; max-width: none; }
+}
+
 footer { border-top: 3px solid var(--fg); margin-top: 4.5rem; padding-block: 1.25rem 3rem; font-family: var(--mono); font-size: .76rem; line-height: 1.8; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .sign { transition: none; } }
 </style>
@@ -173,7 +194,7 @@ footer { border-top: 3px solid var(--fg); margin-top: 4.5rem; padding-block: 1.2
     <div><p>The walkthrough script from the repository, run against a cluster on Base Sepolia and recorded unedited on 23 December 2026.</p></div>
   </div>
   <figure>
-    <img class="rec" src="demo.gif" width="920" height="777" loading="lazy" alt="Terminal recording against the live cluster. The PaymentPolicy is shown. A request with no payment gets 402 with the price. The buyer pays 0.001 USDC and gets 200 with a Base Sepolia transaction; the service sees the payer's address. The same signed payment sent twice is served once, then refused as already used. A route with no policy answers 200. The policy is deleted and the route is free; it is applied again and the route answers 402.">
+    <div class="scroll"><img class="rec" src="demo.gif" width="920" height="777" loading="lazy" alt="Terminal recording against the live cluster. The PaymentPolicy is shown. A request with no payment gets 402 with the price. The buyer pays 0.001 USDC and gets 200 with a Base Sepolia transaction; the service sees the payer's address. The same signed payment sent twice is served once, then refused as already used. A route with no policy answers 200. The policy is deleted and the route is free; it is applied again and the route answers 402."></div>
     <figcaption class="aside">A 402, a paid request settled on chain, a replay refused, then the policy deleted and re-applied. Nothing restarts.</figcaption>
   </figure>
   <div class="nums">
@@ -223,7 +244,7 @@ footer { border-top: 3px solid var(--fg); margin-top: 4.5rem; padding-block: 1.2
     <div><p>Payment code inside a service works, and for one small service it is the simplest choice. The trouble starts with the second service, the second replica and the second team.</p></div>
   </div>
   <div class="scroll">
-    <table>
+    <table class="cmp">
       <thead><tr>
         <th></th>
         <th>In the service<small>an SDK or middleware in app code</small></th>
@@ -231,11 +252,11 @@ footer { border-top: 3px solid var(--fg); margin-top: 4.5rem; padding-block: 1.2
         <th class="ours">In the gateway<small>this project</small></th>
       </tr></thead>
       <tbody>
-        <tr><th>TO START CHARGING</th><td>Change code, add a dependency, redeploy. Repeat for each service.</td><td>Deploy the proxy and route traffic through it.</td><td class="ours">Apply one policy. No build, no redeploy, no restart.</td></tr>
-        <tr><th>LANGUAGES</th><td>Needs an SDK for each one you use.</td><td>Any.</td><td class="ours">Any. The service never sees the payment.</td></tr>
-        <tr><th>ONE PAYMENT, TWO REPLICAS</th><td>Each replica accepts it unless every service adds shared state.</td><td>The open-source ones I read keep replay state in one instance's memory.</td><td class="ours">Refused. One atomic record in Redis is shared by every replica.</td></tr>
-        <tr><th>WHEN PAYMENT CODE FAILS</th><td>Depends on each service's error handling.</td><td>The proxy is a single point of failure.</td><td class="ours">Fails closed. A stuck filter is an error to the caller, never a free response.</td></tr>
-        <tr><th>WHAT YOU RUN</th><td>Nothing extra.</td><td>One container.</td><td class="ours">A filter, a controller and Redis, beside a gateway you already have.</td></tr>
+        <tr><th>TO START CHARGING</th><td data-l="In the service">Change code, add a dependency, redeploy. Repeat for each service.</td><td data-l="A payment proxy">Deploy the proxy and route traffic through it.</td><td class="ours" data-l="In the gateway">Apply one policy. No build, no redeploy, no restart.</td></tr>
+        <tr><th>LANGUAGES</th><td data-l="In the service">Needs an SDK for each one you use.</td><td data-l="A payment proxy">Any.</td><td class="ours" data-l="In the gateway">Any. The service never sees the payment.</td></tr>
+        <tr><th>ONE PAYMENT, TWO REPLICAS</th><td data-l="In the service">Each replica accepts it unless every service adds shared state.</td><td data-l="A payment proxy">The open-source ones I read keep replay state in one instance's memory.</td><td class="ours" data-l="In the gateway">Refused. One atomic record in Redis is shared by every replica.</td></tr>
+        <tr><th>WHEN PAYMENT CODE FAILS</th><td data-l="In the service">Depends on each service's error handling.</td><td data-l="A payment proxy">The proxy is a single point of failure.</td><td class="ours" data-l="In the gateway">Fails closed. A stuck filter is an error to the caller, never a free response.</td></tr>
+        <tr><th>WHAT YOU RUN</th><td data-l="In the service">Nothing extra.</td><td data-l="A payment proxy">One container.</td><td class="ours" data-l="In the gateway">A filter, a controller and Redis, beside a gateway you already have.</td></tr>
       </tbody>
     </table>
   </div>
