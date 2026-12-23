@@ -1,0 +1,16 @@
+# Charges 0.001 test USDC on Base Sepolia for every request on the `httpbin` route.
+# Set payTo to a wallet you control before applying. Delete this object and the route is
+# free again.
+apiVersion: x402.dev/v1alpha1
+kind: PaymentPolicy
+metadata:
+  name: httpbin
+  namespace: demo
+spec:
+  targetRef:
+    name: httpbin # an HTTPRoute in this namespace
+  network: base-sepolia
+  price: "1000" # atomic units: 0.001 USDC
+  payTo: "0x0000000000000000000000000000000000000000" # your wallet
+  description: "httpbin, one call"
+  mimeType: application/json

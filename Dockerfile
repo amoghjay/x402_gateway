@@ -1,5 +1,5 @@
 # Builds any binary under cmd/: docker build --build-arg BINARY=x402-filter .
-FROM golang:1.27 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 ARG BINARY
 ARG VERSION=dev
 WORKDIR /src
@@ -8,7 +8,11 @@ RUN go mod download
 COPY api ./api
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath \
+# Compiled on the build machine's own architecture for the target's (Go cross-compiles),
+# so a multi-arch build needs no emulation. BuildKit sets TARGETOS and TARGETARCH.
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 	-ldflags "-s -w -X github.com/amoghjay/x402_gateway/internal/buildinfo.Version=${VERSION}" \
 	-o /out/app ./cmd/${BINARY}
 
