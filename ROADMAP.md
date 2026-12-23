@@ -9,12 +9,12 @@ December 2026. The network, its token and its client were removed from the code 
 2026-12-14, and the policy rules that used to come from Radius's hosted control plane
 are now written on the `PaymentPolicy` itself. What that leaves open:
 
-- **The current build has taken payments on a laptop, not yet on a cluster.** On
-  2026-12-23 build `a7b6dc9`, run with Docker Compose, served four paid requests on Base
-  Sepolia, refused a replay, and passed the five-route rules check; one of the payments
-  came from the reference TypeScript client (the table is in the [README](README.md)).
-  The drills and the load test below were run on a cluster with earlier builds; they
-  have to be repeated on this one.
+- **The current build has been rerun on a cluster, in part.** On 2026-12-23 images
+  `b5c7432b8b4a` on GKE passed the five-route rules check, the burst and replay drills,
+  a 20-payment sample, a Redis kill and a filter pod deletion under paid traffic, and
+  took a payment from the reference TypeScript client (the table is in the
+  [README](README.md)). Not yet repeated on this build: the facilitator slow, hung and
+  unreachable, a filter pod killed outright mid-settle, and the load test.
 - **Most earlier measurements were taken on the retired network**, some of them on both
   networks. They are kept, dated and labelled, in [docs/history/](docs/history/README.md).
   A number from there is evidence of how the gate behaves, not of how Base performs.
@@ -55,9 +55,9 @@ network and Base Sepolia.
 
 | What | Shown | Where it stands now |
 |---|---|---|
-| The filter, the `PaymentPolicy` CRD and controller, the settler; replay and overdraft guards shared across replicas | Live on GKE from 2026-11-04, retired network | Code unchanged apart from the network; rerun pending |
-| `captureMode: Sync` as the default: the response is held until the payment has settled; a record of every payment before it settles; a refund list for the one charged-but-unserved case | Drills on GKE, 2026-11-19 and 2026-11-20, both networks: no drill released a response unpaid | Rerun pending |
-| Policy rules: allow, deny, rate limits, free quotas, Web Bot Auth signatures, several payment options per charge | Five-route exit test on GKE, 2026-11-23, with rules fetched from the hosted control plane | The evaluator is unchanged; the rules now come from the `PaymentPolicy`. Rerun pending |
+| The filter, the `PaymentPolicy` CRD and controller, the settler; replay and overdraft guards shared across replicas | Live on GKE from 2026-11-04, retired network | Rerun on GKE on Base Sepolia, 2026-12-23: burst, replay and a 20-payment sample pass |
+| `captureMode: Sync` as the default: the response is held until the payment has settled; a record of every payment before it settles; a refund list for the one charged-but-unserved case | Drills on GKE, 2026-11-19 and 2026-11-20, both networks: no drill released a response unpaid | Rerun in part, 2026-12-23: Redis kill and filter pod deletion pass; facilitator faults and a hard kill mid-settle not yet |
+| Policy rules: allow, deny, rate limits, free quotas, Web Bot Auth signatures, several payment options per charge | Five-route exit test on GKE, 2026-11-23, with rules fetched from the hosted control plane | Rerun on GKE, 2026-12-23, with the rules on the `PaymentPolicy`: 8 of 8. Web Bot Auth not rerun |
 | Prometheus metrics; payment headers redacted in logs | 2026-11-25 | Unchanged |
 | Runs without Kubernetes: `-prices-dir`, a `validate` command, [`deploy/compose/`](deploy/compose/README.md) | Smoke-tested in CI on every change | Current |
 | Route identity from Envoy's route name, from host metadata, or from the `Host` header | 2026-12-02; the host mode runs in CI | Current |
@@ -77,14 +77,18 @@ the facilitator's operators).
 **Exit test.** The drill set passes with no response released unpaid, and the results,
 with the build and date, replace the "rerun pending" rows above.
 
-**So far (2026-12-23).** On a laptop with Docker Compose: a paid request, its replay
-refused, and the five-route rules check with a payment, all on Base Sepolia. The cluster
-run, the drill set and the load test remain.
+**So far (2026-12-23).** On GKE, images `b5c7432b8b4a`, two filter replicas: the rules
+check 8 of 8; one payment sent 12 times at once served once; a payment settled outside
+the gate refused; 20 of 20 sample payments settled, held 575 ms at the median; Redis
+killed and a filter pod deleted under paid traffic with every charge matched by a
+response. Remaining for the exit test: the facilitator slow, hung and unreachable, a
+filter pod killed outright mid-settle, and the load test. Found: after a Redis outage
+the refund list can name a payment that was in fact delivered.
 
 ### 2. Standard clients, and an install a stranger can follow
 
 - The reference TypeScript, Go and Python clients pay through a real Envoy in CI. The
-  TypeScript client (`@x402/fetch` 2.35.0) has paid the gate once by hand, on
+  TypeScript client (`@x402/fetch` 2.35.0) has paid the gate by hand, on a laptop and on GKE, on
   2026-12-23, with [`tools/clients/typescript/pay.mjs`](tools/clients/typescript/pay.mjs).
 - The 402 names one client and one command that has been run against the gate. Until
   then it says only what any x402 v2 client has to do.
