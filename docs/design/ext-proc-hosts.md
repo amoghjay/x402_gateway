@@ -4,8 +4,8 @@ Status: research, with a first run on Google Cloud. Route identity (the change b
 built. A spike on 2026-12-03 put a logging server and then this filter behind a Google
 Cloud load balancer on GKE Gateway: the filter returned its 402, held a paid response
 until the payment settled, and released it ([results](#spike-results-step-1-2026-12-03)).
-That is one paid request on a scratch cluster, not a drill set; v1.0 claim 8, "It runs
-beyond Envoy" ([ROADMAP](../../ROADMAP.md)), still needs its Phase 3 work. Vendor
+That is one paid request on a scratch cluster, not a drill set; making it a supported
+setup is on the [roadmap](../../ROADMAP.md). Vendor
 documentation was read on 2026-12-02. Anything marked **unconfirmed** was not found in the
 documentation and has not been tested.
 
@@ -164,8 +164,8 @@ reaches this backend. If the proxy routed by path alone, a buyer could name a ch
 unpriced host and still reach the paid backend. Refusing unpriced routes stops the second
 case, not the first. `metadata` carries no such risk, since the proxy sets it per route.
 
-**Per host**: an example configuration, TLS on the hop to the filter (already a Phase 3
-item for Envoy), and a paid request that anyone can rerun.
+**Per host**: an example configuration, TLS on the hop to the filter (already planned
+for Envoy), and a paid request that anyone can rerun.
 
 ## The Google Cloud spike: questions
 
@@ -175,7 +175,7 @@ either phase, then this filter with a `metadata` route key.
 
 1. Does an immediate 402 with a body reach the client at request headers?
 2. At response headers, the `Sync` withhold? If not, `Sync` cannot run on Google Cloud:
-   stop, write it up, and claim 8 moves to *After v1.0*.
+   stop and write it up.
 3. Do 5 s and 10 s holds at response headers work?
 4. Which attributes and metadata arrive, under which namespace, in what format?
 5. What the callout hop adds at p50 and p99, on an unpaid and a paid request.
@@ -285,8 +285,8 @@ global-external Gateway class.
   it does.
 - The hold is capped at 10 s, the same as the filter's Envoy `messageTimeout`.
 
-**Go / no-go for claim 8: go.** The load balancer can return the filter's 402 on the
+**Go / no-go: go.** The load balancer can return the filter's 402 on the
 request and in place of a response, hold a response while a payment settles, and carry
 the route to the filter; and the filter ran behind it unchanged apart from the TLS and
-route flags. What Phase 3 adds is in the ROADMAP: an example configuration, a rerunnable
+route flags. What a supported setup adds: an example configuration, a rerunnable
 paid request, and TLS done properly.

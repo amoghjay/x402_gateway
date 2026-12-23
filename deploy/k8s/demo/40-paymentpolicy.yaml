@@ -1,7 +1,6 @@
 # Prices the httpbin route at 0.001 test USDC per call on Base Sepolia. This is all an app
-# team writes: no Envoy objects, no filter address, no timeouts. The controller (M4)
-# turns it into the EnvoyExtensionPolicy on the route and the entry in the price table;
-# until the controller runs, applying it only stores the object and validates the schema.
+# team writes: no Envoy objects, no filter address, no timeouts. The controller turns it
+# into the EnvoyExtensionPolicy on the route and the entry in the price table.
 #
 # Try it: kubectl apply --dry-run=server -f this file, then change price to "0.001" or
 # payTo to a short string and watch the API server refuse it.

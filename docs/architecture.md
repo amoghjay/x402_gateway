@@ -7,9 +7,10 @@ the route answers 402 until a buyer pays, buyers pay with a signature (no accoun
 API key), and the money lands in the seller's wallet as USDC. The backend is never changed or restarted.
 
 This page is the map: what runs, what each part reads and writes, how a request moves,
-and why the pieces are shaped the way they are. The measurements behind the numbers are
-in [history/request-path-budget.md](history/request-path-budget.md), most of them taken on the
-Radius network the project first ran on (retired December 2026).
+and why the pieces are shaped the way they are. What has been measured on the current
+build is in [results.md](results.md); the measurements behind the design choices are in
+[history/request-path-budget.md](history/request-path-budget.md), most of them taken on
+the network the project first ran on (retired December 2026).
 
 ## The map
 
@@ -42,9 +43,11 @@ Radius network the project first ran on (retired December 2026).
                                                                       facilitator ─► USDC on Base Sepolia
 ```
 
-The request path (buyer → Envoy → filter → backend) never calls the facilitator, and the
-filter never calls the Kubernetes API on a request: its only per-request dependencies
-are Redis and, on a cache miss, one `balanceOf` read from the RPC.
+The diagram shows the stream the settler reads. On a route in the default mode,
+`captureMode: Sync`, the filter also calls the facilitator itself: `/verify` on the
+request, and `/settle` while Envoy holds the response. The settler settles the opt-in
+`Async` routes and follows up payments whose delivery was not confirmed. The filter never
+calls the Kubernetes API on a request.
 
 ## Components
 
@@ -53,20 +56,21 @@ are Redis and, on a cache miss, one `balanceOf` read from the RPC.
 | **Envoy Gateway** v1.9.2 + Envoy 1.39 | `envoy-gateway-system`, proxies on the system pool | Gateway API objects, `EnvoyExtensionPolicy` | xDS to Envoy | yes (its own controller) |
 | **`PaymentPolicy`** CRD `x402.dev/v1alpha1` | the app team's namespace | — | — | the object itself |
 | **x402-controller** | `x402-system`, 1 replica, leader lease | `PaymentPolicy` (all namespaces), `HTTPRoute` metadata, the EEP's status | one owned EEP per policy, the price-table ConfigMap, the ReferenceGrant | yes: ClusterRole on policies/routes/EEPs; Role in `x402-system` on the one ConfigMap, grant and Lease by name |
-| **x402-filter** | `x402-system`, 2 replicas, PDB, system pool | the price table (API watch, one ConfigMap by name), Redis, the RPC on a miss | Redis (nonce, in-flight, balance cache, settle stream) | only the ConfigMap watch (`list/watch`, `resourceNames`) |
+| **x402-filter** | `x402-system`, 2 replicas, PDB, system pool | the price table (API watch, one ConfigMap by name), Redis, the RPC, the facilitator (`/verify`, and `/settle` on Sync routes) | Redis (nonce, in-flight, balance cache, held payments, rule counters, settle stream) | only the ConfigMap watch (`list/watch`, `resourceNames`) |
 | **Redis** 8.10 | `x402-system`, StatefulSet, 1 replica, AOF `everysec` on a PVC, system pool | — | — | no |
-| **x402-settler** | `x402-system`, 1 replica, system pool | the settle stream, the RPC (`authorizationState`) | `XACK`, the dead-letter stream, in-flight releases | no: a ServiceAccount with no bindings and no token |
+| **x402-settler** | `x402-system`, 1 replica, system pool | the settle stream, the held-payment records, the RPC (`authorizationState`) | `XACK`, the dead-letter stream, the `outcomes` stream, in-flight releases | no: a ServiceAccount with no bindings and no token |
 | **facilitator** | hosted by a third party (x402.org for Base Sepolia) | — | the transfer on chain | — |
 | **backend** (httpbin) | `demo`, spot pool | the headers the filter sets | — | — |
 
-## Three flows
+## The flows
 
 ### 1. Pricing a route (control plane)
 
 `kubectl apply` a `PaymentPolicy` → the controller validates it with the **filter's own
 table parser** (so it can never accept what the filter would refuse), checks the target
 `HTTPRoute` exists, and Server-Side Applies three objects: the `EnvoyExtensionPolicy`
-that sends that route, and only that route, through the filter (`messageTimeout: 200ms`,
+that sends that route, and only that route, through the filter (`messageTimeout` 10 s on
+a Sync route, long enough to hold a response while it settles, and 300 ms on an Async one;
 `statusOnError: 503`, `failOpen: false`, the `xds.route_name` attribute); the entry in
 the `x402-prices` ConfigMap; and the namespace's entry in the ReferenceGrant. Envoy
 Gateway's verdict on the EEP (`Accepted`, `Conflicted`) is mirrored into the policy's
@@ -83,8 +87,12 @@ controller keeps its EEP, lists the route under `blocked` in the price table, an
 route until the policy is fixed. A broken policy is an error the seller sees, never a
 free route. (Before 2026-11-19 the EEP was removed and the route went free.)
 
-Measured on GKE (2026-11-04): apply → first 402 in **0.34–0.39 s**; delete → first 200
-in **≤ 0.13–0.21 s**.
+Measured on GKE on an earlier build (2026-11-04): apply → first 402 in **0.34–0.39 s**;
+delete → first 200 in **≤ 0.13–0.21 s**.
+
+A policy with `spec.rules` is compiled by the controller into a policy document in the
+same ConfigMap; the filter evaluates it per request and the first matching rule decides:
+allow, deny, a rate limit, a free quota, or a charge ([rules.md](rules.md)).
 
 ### 2. An unpaid request
 
@@ -98,39 +106,62 @@ browsers, markdown for agents that ask, `Link: rel="help"`, `Cache-Control: no-s
 The backend is never contacted. A route with no policy has no EEP and never reaches the
 filter.
 
-### 3. A paid request
+### 3. A paid request (`captureMode: Sync`, the default)
 
 ```
-request phase (budget 150 ms, under Envoy's 200 ms)
+request phase
   PAYMENT-SIGNATURE ─► decode ─► verify locally (EIP-712 recover, route's terms, window)
       ─► balance: Redis bal:{payer} (≤5 s fresh; 5-60 s serve last-known and refresh in the background; else RPC)
       ─► reserve (one Lua script): nonce already claimed? → 402 payment_already_used
                                    balance − in-flight < price? → 402 insufficient_funds
                                    else claim nonce (TTL validBefore+60 s), in-flight += price (TTL 30 s)
+      ─► facilitator /verify (on by default): refused → 402
       ─► CONTINUE: remove payment-signature; set x-x402-payer, x-x402-payment-id (overwrite)
-response phase (one Redis call)
-  2xx ─► XADD settle {payment as received, terms, payer, amount, id}; PAYMENT-RESPONSE (pending receipt);
-         Cache-Control: private, no-store overrides the backend
-  else ─► release in-flight; no receipt
+response phase, while Envoy holds the response
+  2xx, or 3xx other than 304
+      ─► read authorizationState on chain: already used → 402 payment_already_used, nothing settled
+      ─► write the held-payment record, then facilitator /settle
+           settled  → clear the record; release with PAYMENT-RESPONSE (the transaction)
+           refused  → clear the record; a 402 replaces the response; nobody is charged
+           unclear  → poll authorizationState; used → release; still unclear → 503
+                      settlement_unknown, and the record stays for the settler
+  anything else ─► release in-flight; no charge
 stream ends without a response phase ─► release
 ```
 
-Our own slowness is never a charge: a balance read that overruns the deadline gets the
-buyer a **503 + `Retry-After: 1`**, the read finishes anyway and fills the cache, and the
-retry is a hit. Redis down → 503 (there is no safe way to serve without the replay
-guard). A refused payment is a 402 whose `error` line leads with the reason.
+Nothing is released unless its transfer is on chain. The check on chain before settling
+is there because a facilitator may answer a repeated `/settle` with success, so the
+facilitator alone does not stop a replay. A redirect is charged because its `Location`
+can be the content itself.
 
-### 4. Settlement
+Our own slowness is never a charge: a balance read that overruns the filter's deadline
+gets the buyer a **503 + `Retry-After: 1`**, the read finishes anyway and fills the cache,
+and the retry is a hit. Redis down → 503 (there is no safe way to serve without the
+replay guard). A refused payment is a 402 whose `error` line leads with the reason.
 
-The settler reads the `settle` stream as a consumer group and calls the facilitator's
-`/settle`. A job is acknowledged only once its outcome is known: settled (the explorer
-link is logged), or refused for good. Anything uncertain, a timeout or a 5xx, is checked
-on chain first (`authorizationState(payer, nonce)`: a used nonce means the transfer
-happened) and otherwise left pending; `XAUTOCLAIM` brings it back after 60 s to whichever
-settler runs, including a restarted pod. A job that can never settle (past `validBefore`,
-malformed, five deliveries) goes to `settle:dead` and is logged at error: a served
-request the seller was not paid for. The in-flight amount is released here, when the
-job is done, so a cached balance is spent at most once before the chain catches up.
+Measured on GKE on Base Sepolia on 2026-12-23 (n=21): the request phase took 138 ms at
+the median with `/verify`, and the response was held 575 ms at the median
+([results.md](results.md)).
+
+### 4. The opt-in fast path (`captureMode: Async`) and the settler
+
+On an Async route the response goes out at once with a pending receipt, and the filter
+puts a job on the `settle` stream. The payer can cancel or move the funds in that gap and
+the seller carries the loss, capped per wallet but not in total; that is why it is not
+the default.
+
+The settler reads the stream as a consumer group and calls the facilitator's `/settle`.
+A job is acknowledged only once its outcome is known: settled, or refused for good.
+Anything uncertain is checked on chain first (`authorizationState(payer, nonce)`: a used
+nonce means the transfer happened) and otherwise left pending; `XAUTOCLAIM` brings it
+back after 60 s to whichever settler runs. A job that can never settle goes to
+`settle:dead` and is logged at error.
+
+The settler also follows up Sync payments. A held-payment record that is still there
+after 30 s (a 503 `settlement_unknown`, or a filter killed mid-settle) is checked on
+chain: a used nonce goes on the `outcomes` stream as `charged_unconfirmed`, with the
+payer, route and amount, for the seller to refund or redeliver; an authorization that
+expired unused is dropped.
 
 ## Redis, the ledger
 
@@ -141,16 +172,19 @@ job is done, so a cached balance is spent at most once before the chain catches 
 | `bal:{payer}` | cached balance + fetched-at | 60 s | filter (after a read) | filter |
 | `settle` (stream) | jobs: the signed payment as received + the terms | `MAXLEN ~100000` | filter (capture) | settler (group `settlers`) |
 | `settle:dead` (stream) | jobs that can never settle, with the reason | — | settler | people |
+| `held`, `held:<paymentId>` | Sync payments sent to `/settle` and not yet confirmed delivered | cleared on delivery or refusal | filter | settler |
+| `outcomes` (stream) | payments charged without a confirmed delivery | — | settler | people |
+| `pc:{rule}:…` | rule counters: rate limits and free quotas | the rule's window | filter | filter |
 
 `{payer}` is a hash tag: a payer's keys share a slot, so one Lua script touches them
 atomically, and the layout survives a move to Redis Cluster.
 
 ## Why it is shaped this way
 
-- **No facilitator on the request path.** Its `/verify` takes ~300–400 ms; Envoy's
-  per-message budget is 200 ms. The filter does locally everything `/verify` does except
-  simulation, which `/settle` runs anyway — the `jwt_authn` pattern: verify locally with
-  state fetched remotely and cached.
+- **Verify locally first, then ask the facilitator.** The local check (signature, terms,
+  window, balance, reservation) takes milliseconds and rejects bad payments without a
+  network call. The facilitator's `/verify` then runs its simulation before the backend
+  is called.
 - **The balance check is mandatory.** Without it an empty wallet with valid signatures
   gets unlimited free calls. The in-flight sum closes the concurrent case: twenty
   payments against a balance worth five serve exactly five.
@@ -158,10 +192,11 @@ atomically, and the layout survives a move to Redis Cluster.
   (no allowance to revoke), buyers need no approve transaction and no gas, and the chain
   records every nonce, which is what the settler's uncertain-path check reads. Permit2 is
   additive, in the schema already.
-- **Settle after the response.** You cannot serve and settle inside the budget (measured
-  `/settle`: 0.6–1.1 s). The receipt is the spec's `SettlementResponse` shape with
-  `transaction: ""` and a `pending` extension; clients we tried report "paid" on it. This
-  is the project's deliberate deviation, and its thesis.
+- **Settle before the response is released.** Settling takes about half a second, far
+  more than a proxy's default budget for a filter, so the first design served the
+  response and settled afterwards. That left a gap in which a payer could cancel the
+  authorization or move the funds. Since 2026-11-19 the default holds the response until
+  the transfer is on chain, at the cost of that half second; serving first is opt-in.
 - **The nonce is never released.** A refused or failed request costs the buyer a new
   signature, which x402 clients make on every attempt anyway. Replay safety over
   convenience; traefik-x402's issue #1 was the other choice.
@@ -193,19 +228,20 @@ atomically, and the layout survives a move to Redis Cluster.
 
 ## The request budget
 
-| Step | Measured | Where |
-|---|---|---|
-| Envoy → filter hop | ~4 ms | M1 drill |
-| signature verify (pure Go, `CGO_ENABLED=0`) | ~0.1 ms | M2 |
-| Redis `SET NX` / Lua script | p50 0.10 ms, p99 0.79 ms | M1 baseline |
-| `balanceOf`, warm connection, keyless | p50 ~60 ms, p99 ~120 ms, 0.74% > 140 ms | M1 baseline |
-| `balanceOf`, cold connection | p50 ~265 ms, never fits | M1 baseline → keepalive every 20 s |
-| facilitator `/verify` (not on the path) | ~390 ms | M2 |
-| facilitator `/settle` (the settler) | 0.6–1.1 s | M2 |
+Measured in October and November 2026, on the network the project first ran on:
 
-Filter deadline 250 ms under Envoy's `messageTimeout` of 300 ms (raised from 150/200 ms
-after the first live run, when the testnet RPC answered in 130–270 ms). A cache hit costs two Redis round trips; a
-miss adds one RPC read; a returning payer is a hit.
+| Step | Measured |
+|---|---|
+| Envoy → filter hop | ~4 ms |
+| signature verify (pure Go, `CGO_ENABLED=0`) | ~0.1 ms |
+| Redis `SET NX` / Lua script | p50 0.10 ms, p99 0.79 ms |
+| `balanceOf`, warm connection | p50 ~60 ms, p99 ~120 ms |
+| `balanceOf`, cold connection | p50 ~265 ms → keepalive every 20 s |
+
+The filter gives its local checks a 250 ms deadline. A cache hit costs two Redis round
+trips; a miss adds one RPC read; a returning payer is a hit. The facilitator's two calls
+dominate a paid request: on Base Sepolia on 2026-12-23, 138 ms before the backend and
+575 ms held, at the median.
 
 ## What a backend sees
 
@@ -232,43 +268,16 @@ is the demo.
 | `deploy/k8s/`, `deploy/terraform/` | manifests (apply order in its README), the GKE project |
 | `docs/design/`, `docs/history/` | running beyond Envoy; the dated record: the request-path budget and its measurements, the load test, the escrow and batch-settlement notes |
 
+## Other hosts
+
+The filter finds a route's prices from Envoy's route name by default. `-route-from` reads
+it instead from metadata the proxy attaches or from the `Host` header, and `-prices-dir`
+replaces the ConfigMap with a directory of the same files, so the filter runs with a
+plain Envoy and no Kubernetes ([deploy/compose/](../deploy/compose/README.md)) and behind
+a Google Cloud load balancer ([design/ext-proc-hosts.md](design/ext-proc-hosts.md)).
+
 ## Status
 
-**Live on GKE, checked 2026-11-04, on the Radius testnet (since retired; the current
-build charges on Base Sepolia and its live rerun is pending):**
-
-| Check | Result |
-|---|---|
-| `kubectl apply` a PaymentPolicy → 402 | 0.13–0.39 s |
-| pay with EIP-3009 → 200 | yes; httpbin echoes `x-x402-payer`; `PAYMENT-RESPONSE` pending receipt |
-| settlement on chain | the settler logged the explorer link ~1 s after the response; the wallet moved 0.001 per call |
-| replay the same signature | 402 `payment_already_used`, every time after the first |
-| an unfunded wallet | 402 `insufficient_funds` |
-| 10 concurrent payments against a balance worth 5 | exactly 5 served and settled, 5 refused; the wallet ended at 0 |
-| `kubectl delete` the policy → 200 | ≤ 0.14 s |
-| controller pod deleted | nothing changes; policies applied in the next ~19 s wait for the Lease |
-
-Two findings from the first live run, fixed the same day: the testnet RPC answered in
-130–270 ms (the October baseline was 60–80 ms), so a first-time payer gets the one-time
-503 + `Retry-After` more often than the 0.74% the budget assumed; and the filter had
-waited for a stale entry's refresh until its deadline, starving the reserve step —
-a stale entry is now served at once and refreshed in the background. Envoy's
-`messageTimeout` and the filter deadline were raised to 300/250 ms; a returning payer
-after a 20 s gap is served from the last-known balance in 4 ms.
-
-**Settler killed mid-queue** (2026-11-04): the replacement pod settled the 4 queued jobs
-and claimed the orphan (the one the old pod had sent to `/settle` before dying) after
-66 s. It filed that one as `expired_unsettled` although it had settled on chain, because
-expiry was checked before asking the chain. Fixed in #50: a job past `validBefore` is
-checked with `authorizationState` first.
-
-Not yet, as of that check: a second buyer, metrics. After M5: the
-hardening backlog (loss limit, metrics, Permit2, TLS on the hop, a receipts endpoint),
-the showcase, and the testnet soak that gates mainnet.
-
-**Since then.** This section records the first live check. Later work has its own
-records: settling while the response is held and the policy routes in the
-[request-path budget](history/request-path-budget.md); metrics, the standalone mode, TLS on
-the filter's port and the current state in the [ROADMAP](../ROADMAP.md); and the filter
-behind a Google Cloud load balancer instead of Envoy, where it took a payment on
-2026-12-03, in [ext_proc hosts](design/ext-proc-hosts.md).
+What has been run on the current build is in [results.md](results.md). The first live
+check of 2026-11-04 is kept in
+[history/first-live-check.md](history/first-live-check.md).
