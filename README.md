@@ -77,7 +77,7 @@ limits, free quotas, a charge per path, and verified bot signatures
 ## What has been shown
 
 On GKE with Envoy Gateway and two filter replicas, on Base Sepolia, 2026-12-23
-([v0.9.0](https://github.com/amoghjay/x402_gateway/releases/tag/v0.9.0)):
+(build [v0.9.0](https://github.com/amoghjay/x402_gateway/releases/tag/v0.9.0)):
 
 | Check | Result |
 |---|---|

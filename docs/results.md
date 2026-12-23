@@ -44,7 +44,7 @@ Redis outage. Not fixed.
 | Setup | Date | Result |
 |---|---|---|
 | Docker Compose with a plain Envoy, on a laptop | 2026-12-23 | smoke test 6 of 6; a paid request 200 ([transaction](https://sepolia.basescan.org/tx/0xa4e045184e57e6f4a2c5d59c75f4d36ccd5ae6f9afbcf1cbcda16e4941531e67)); its replay 402; the rules check 8 of 8; the reference TypeScript client 200 |
-| A fresh minikube cluster, from the rendered `install.yaml` and [`deploy/quickstart/`](../deploy/quickstart/README.md) | 2026-12-23 | policy accepted; 402, then a paid 200 ([transaction](https://sepolia.basescan.org/tx/0xb216aa67b580b2b239cb5032b6c3d9aee982d2b27ce9b625a5f2f0dac0563137)). Images built from the same commit and loaded locally |
+| A fresh minikube cluster, from the release's `install.yaml` and [`deploy/quickstart/`](../deploy/quickstart/README.md) | 2026-12-23 | policy accepted; 402, then a paid 200 from the repo's buyer ([transaction](https://sepolia.basescan.org/tx/0x5a16a5509f1f37dd9b1a6cd28996093783350a5bed53bfc203f2bb613e5df9ea)) and from the reference TypeScript client. Published v0.9.1 images, pulled from ghcr.io |
 
 ## Not shown on the current build
 
